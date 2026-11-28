@@ -1,5 +1,12 @@
 # Logjam Release Notes
 
+## v0.3.2
+
+An internal release: the Julia scripts that make the census tables from the U.S. Census Bureau's files, so that a new
+Census release goes through the same steps (`tools/data/`).
+
+**No migration:** no function, table or output changes.
+
 ## v0.3.1
 
 An additive release. It adds Logjam's U.S. road network, derived from FAF5 (`usrdnode`, `usrdlink`, `usrdnodemap`):
