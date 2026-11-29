@@ -24,6 +24,16 @@
 #     for type; then the
 #     read-back table is serialized as the .jls, which is read again and compared, and each file's SHA-256 and size
 #     are printed.
+# Added by PCV C1 for the county, CBSA and CSA scripts (make_uscounty.jl, make_uscbsa.jl, make_uscsa.jl):
+#   - `COUNTY_INPUTS` and `countyinputs`, the pins of the three files those scripts read and their check, every file
+#     checked before any is read;
+#   - `countybase`, the county base of the notebook's cells 13 and 14, built in one function: the Census county
+#     Gazetteer joined to the Census county centers of population, the territories dropped, in the Gazetteer's order;
+#   - `list1table`, list 1 of the 2023 delineation files (cells 87 to 89): read, renamed by position, the territories
+#     dropped, its Latin-1 text passed through byte for byte;
+#   - `centlat` and `centlon`, the notebook's two centroid formulas, and `unique_or_missing`, its reducer for a CBSA's
+#     CSA (cell 93);
+#   - `cbsaframe`, the CBSA frame as cells 91 to 95 leave it, which the CBSA and the CSA scripts both build on.
 
 using CSV, DataFrames, Serialization, SHA, p7zip_jll
 
@@ -163,4 +173,121 @@ function writetable(df, cols, out, stem)
     println("wrote ", rpad(stem * ".csv", 16), lpad(nrow(df), 8), " rows  ", lpad(length(b), 10), " bytes  sha256 ", hc)
     println("wrote ", rpad(stem * ".jls", 16), " "^14, lpad(filesize(jlsp), 10), " bytes  sha256 ", hj)
     return hc, hj
+end
+
+# ---- the county inputs (PCV C1) -----------------------------------------------------------------------------------
+# The three files the county, CBSA and CSA scripts read, file => (bytes, SHA-256), pinned once here for the three;
+# each script's header says what each file is, where the Census publishes it and how list 1 was saved. A new release
+# is read by putting its files' names, sizes and SHA-256s here.
+const GAZ_CO, CENPOP_CO, LIST1 = "2020_Gaz_counties_national.txt", "CenPop2020_Mean_CO.txt", "list1_2023.csv"
+const COUNTY_INPUTS = Dict(
+    GAZ_CO    => (647_629, "0f309672a9aa8b1bd34cbcb62d84e7e1bdbb91ceb977f1cbc9d25ab85668c13f"),
+    CENPOP_CO => (171_276, "4f754a3bda9714e5820d73bfac44ef1dab2b8c371f6c136305474cda7a752014"),
+    LIST1     => (248_701, "c54113d11a3794040bf8418a22873c3a07372c41d4ed89dccd3a41ec661e345d"))
+
+# the three files in `dir`, each checked against its pin before any of them is read; returns their paths
+function countyinputs(dir)
+    p(name) = checked(joinpath(dir, name), COUNTY_INPUTS[name]...)
+    return (gaz = p(GAZ_CO), cenpop = p(CENPOP_CO), list1 = p(LIST1))
+end
+
+# each element of `v` below the next
+strictly_ascending(v) = all(i -> v[i] < v[i+1], 1:length(v)-1)
+
+# ---- the county base (cells 13 and 14) ----------------------------------------------------------------------------
+# The county base: the county Gazetteer (tab-separated) and the county centers of population, joined on GEOID, which
+# the centers' file gives as STATEFP * 1000 + COUNTYFP (cell 13, an inner join); the columns `STFIP` (STATEFP),
+# `COFIP` (COUNTYFP), `NAME` (COUNAME), `ST` (USPS), `LAT` (LATITUDE), `LON` (LONGITUDE), `POP` (POPULATION), `ALAND`
+# (ALAND_SQMI) and `AWATER` (AWATER_SQMI) (cell 13); the rows with `STFIP` above 56 (Puerto Rico) dropped (cell 14).
+# The notebook read a CSV conversion of the Gazetteer; the Census .txt read here gives the same base, value for value
+# and type for type (v0.3.2 C0, P4). Both files are in ascending GEOID order and every county of each joins (asserted);
+# the join is made in the Gazetteer's order (`order = :left`) and asserted to be in it.
+function countybase(gazpath, cenpoppath)
+    gz = DataFrame(CSV.File(gazpath; delim = '\t'))
+    cp = DataFrame(CSV.File(cenpoppath))
+    cp.GEOID = cp.STATEFP * 1000 + cp.COUNTYFP
+    eltype(gz.GEOID) == eltype(cp.GEOID) == Int64 || error("a county GEOID column is not Int64")
+    strictly_ascending(gz.GEOID) || error("the county Gazetteer is not in ascending GEOID order")
+    strictly_ascending(cp.GEOID) || error("the county centers of population are not in ascending GEOID order")
+    df = innerjoin(gz, cp, on = :GEOID, order = :left)
+    nrow(df) == nrow(gz) == nrow(cp) ||
+        error("of $(nrow(gz)) Gazetteer and $(nrow(cp)) centers' counties, $(nrow(df)) join; not every county joins")
+    strictly_ascending(df.GEOID) || error("the joined counties are not in the Gazetteer's order")
+    select!(df, :STATEFP => :STFIP, :COUNTYFP => :COFIP, :COUNAME => :NAME, :USPS => :ST,
+            :LATITUDE => :LAT, :LONGITUDE => :LON, :POPULATION => :POP,
+            :ALAND_SQMI => :ALAND, :AWATER_SQMI => :AWATER)
+    nterr = drop_territories!(df)
+    println("county base: ", nrow(df) + nterr, " counties joined (every county of both files); ", nterr,
+            " of Puerto Rico dropped, ", nrow(df), " kept, in the Gazetteer's order")
+    return df
+end
+
+# ---- list 1 (cells 87 to 89) --------------------------------------------------------------------------------------
+# list 1's column names as the Census workbook has them (cell 87's output) and the names cell 88 gives them, by position
+const LIST1_HEADER = ["CBSA Code", "Metropolitan Division Code", "CSA Code", "CBSA Title",
+                      "Metropolitan/Micropolitan Statistical Area", "Metropolitan Division Title", "CSA Title",
+                      "County/County Equivalent", "State Name", "FIPS State Code", "FIPS County Code",
+                      "Central/Outlying County"]
+const LIST1_NAMES = ["CBSA", "METDIV", "CSA", "CBSA_TITLE", "M_MSA", "METDIV_TITLE", "CSA_TITLE",
+                     "CONAME", "STNAME", "STFIP", "COFIP", "CEN_OUT"]
+
+# List 1 read as CSV.jl reads it (cell 87), its columns renamed by position (cell 88), the rows with `STFIP` above 56
+# (Puerto Rico) dropped (cell 89). The file is Latin-1 text; CSV.jl reads a text field's bytes as they are and its
+# writer writes them as they are, so a title's bytes reach the table unchanged (v0.3.2 C0, P1). The count of titles
+# that are not UTF-8 is printed. No county is named twice (asserted), so each join on (STFIP, COFIP) keeps one row
+# per county.
+function list1table(path)
+    df = DataFrame(CSV.File(path))
+    names(df) == LIST1_HEADER || error("list 1's columns are $(names(df)), not $LIST1_HEADER")
+    rename!(df, Dict(zip(names(df), LIST1_NAMES)))
+    nterr = drop_territories!(df)
+    allunique(zip(df.STFIP, df.COFIP)) || error("list 1 names a county twice")
+    nb = count(!isvalid, unique(df.CBSA_TITLE))
+    nc = count(!isvalid, unique(skipmissing(df.CSA_TITLE)))
+    println("list 1: ", nrow(df) + nterr, " rows; ", nterr, " of Puerto Rico dropped, ", nrow(df), " kept; ",
+            nb, " CBSA titles and ", nc, " CSA titles carry a Latin-1 byte (not UTF-8), passed through as read")
+    return df
+end
+
+# ---- the centroids (cell 93) --------------------------------------------------------------------------------------
+# An area's center is two population-weighted means of its parts' points, the notebook's two formulas as it writes
+# them (cells 93 and 102, and the three-digit ZIP cells): the latitude weighted by the population `w`, the longitude
+# weighted by the population times the cosine of the part's latitude. `sum` is Base's, as in the notebook (round
+# `v032c0`, card `c0j113`). Its order of addition sets a center's last digit: Julia 1.12.6 gives the committed tables
+# bit for bit, while Julia 1.13 adds a vector of 16 or more terms in a different order, so on 1.13 the center of an
+# area of 16 or more parts may differ in its last digit. The scripts that use these record the rows that do.
+centlat(w, y) = sum(w .* y) / sum(w)
+centlon(w, x, y) = sum(w .* x .* cos.(y .* π / 180)) / sum(w .* cos.(y .* π / 180))
+
+# the notebook's reducer for a CBSA's CSA (cell 93): the one CSA its counties name, or `missing` for none or two
+unique_or_missing(x) = length(unique(skipmissing(x))) == 1 ? first(skipmissing(x)) : missing
+
+# ---- the CBSA frame (cells 91 to 95) ------------------------------------------------------------------------------
+# The CBSA frame as the notebook's cells 91 to 95 leave it, before v0.2.8's changes: list 1 joined to the county base
+# on (STFIP, COFIP) (cell 91, an inner join), grouped by CBSA (cell 92) and combined (cell 93): `NAME` the CBSA title,
+# `LAT` and `LON` the center (`centlat`, `centlon`), `POP`, `ALAND` and `AWATER` the counties' sums, `M_MSA` the kind of
+# area, `CSA` by `unique_or_missing`; the CBSAs of population 0 dropped (cell 93); `ISCUS` from the center (cells 94
+# and 95). make_uscbsa.jl writes this frame after v0.2.8's changes; make_uscsa.jl groups it by CSA, as cell 100 reads
+# it. Returns the frame and the join (cell 100 also reads the join's CSA titles).
+# The order, made explicit: the join in the county base's order (`order = :right`), which is the Gazetteer's
+# (asserted); the CBSAs in the order each first appears among those counties (`sort = false`, asserted); each CBSA's
+# counties in that order, which is the order of the sums. One row per CBSA (asserted): each has one title and one kind.
+function cbsaframe(base, l1)
+    j = innerjoin(l1, base, on = [:STFIP, :COFIP], order = :right)
+    strictly_ascending(j.STFIP .* 1000 .+ j.COFIP) || error("the joined counties are not in the county base's order")
+    un = antijoin(l1, base, on = [:STFIP, :COFIP])
+    println("CBSA join: ", nrow(j), " counties of list 1 join the county base; ", nrow(un), " rows of list 1 join ",
+            "no county of the base: ", join(["$(r.STFIP)/$(r.COFIP)" for r in eachrow(un)], ", "))
+    gdf = groupby(j, :CBSA; sort = false)
+    df = combine(gdf, :CBSA_TITLE => unique => :NAME, [:POP, :LAT] => centlat => :LAT,
+                 [:POP, :LON, :LAT] => centlon => :LON, :POP => sum => :POP, :ALAND => sum => :ALAND,
+                 :AWATER => sum => :AWATER, :M_MSA => unique => :M_MSA, :CSA => unique_or_missing => :CSA)
+    allunique(df.CBSA) || error("a CBSA has two titles or two kinds in list 1, so it has two rows")
+    df.CBSA == unique(j.CBSA) || error("the CBSAs are not in the order each first appears among the counties")
+    ng = nrow(df)
+    filter!(r -> r.POP > 0, df)
+    df.ISCUS = iscus(df.LON, df.LAT)
+    println("CBSA frame: ", ng, " CBSAs, in the order each first appears among the counties; ", ng - nrow(df),
+            " of population 0 dropped, ", nrow(df), " kept")
+    return df, j
 end
