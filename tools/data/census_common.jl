@@ -34,6 +34,15 @@
 #   - `centlat` and `centlon`, the notebook's two centroid formulas, and `unique_or_missing`, its reducer for a CBSA's
 #     CSA (cell 93);
 #   - `cbsaframe`, the CBSA frame as cells 91 to 95 leave it, which the CBSA and the CSA scripts both build on.
+# Added by PCV C3 for the two ZIP tables (make_uszcta5.jl, make_uszcta3.jl):
+#   - `ZCTA_INPUTS` and `zctainputs`, the pins of the three files those scripts read and of the population table inside
+#     the zip, and their check: every file checked before any is read, the table extracted from the checked zip and
+#     checked in turn;
+#   - `ZIP_TERRITORIES` and `in_any_range`, the territory ZIP ranges and the range test of cells 60 and 61;
+#   - `zcta5frame`, the five-digit ZCTA frame of cells 62 to 68, which both scripts build on;
+#   - the state of a ZCTA, v0.3.1's rule (v0.3.1 MakePlan D4), moved here from tools/v0_3_1/make_zcta_stfip.jl (which is
+#     not changed): `read_parts` and `pick` unchanged in substance, and `zcta5_stfip` and `zcta3_stfip`, the rule's
+#     five-digit and three-digit forms as that script applies them.
 
 using CSV, DataFrames, Serialization, SHA, p7zip_jll
 
@@ -290,4 +299,199 @@ function cbsaframe(base, l1)
     println("CBSA frame: ", ng, " CBSAs, in the order each first appears among the counties; ", ng - nrow(df),
             " of population 0 dropped, ", nrow(df), " kept")
     return df, j
+end
+
+# ---- the ZIP inputs (PCV C3) --------------------------------------------------------------------------------------
+# The three files the five-digit and three-digit ZIP scripts read, file => (bytes, SHA-256), pinned once here for the
+# two, and the population table inside the zip, pinned as extracted; each script's header says what each file is and
+# where the Census publishes it. A new release is read by putting its files' names, sizes and SHA-256s here.
+const GAZ_ZCTA = "2023_Gaz_zcta_national.txt"
+const DHC_ZIP, DHC_MEMBER = "DECENNIALDHC2020.P1_2024-08-10T102007.zip", "DECENNIALDHC2020.P1-Data.csv"
+const REL_ZCTA = "tab20_zcta520_county20_natl.txt"
+const ZCTA_INPUTS = Dict(
+    GAZ_ZCTA   => (6_792_182, "dd7e3573594f3898e503482a7538f1b9682be31ad095abe9bdcb427453a036eb"),
+    DHC_ZIP    => (251_547, "0fd21625d60ad855137bb5120b1bd04241214941fb47c605a705fb50f4267071"),
+    DHC_MEMBER => (1_314_257, "ba9cb9c5e2c6ac2812634ac08e5d82f45af686ce3c0c60643755496c5e16dc85"),
+    REL_ZCTA   => (6_821_287, "3ed41278d637dc249e0323306f68be8a6c234e3090f4de88ef328dee71aeaaaf"))
+
+# The Gazetteer and the relationship file in `dir` checked against their pins, then the zip checked and its population
+# table extracted into `tmp` (a temporary directory) and checked against its own pin, all before any file is read;
+# returns the three paths to read
+function zctainputs(dir, tmp)
+    p(name) = checked(joinpath(dir, name), ZCTA_INPUTS[name]...)
+    gaz, rel = p(GAZ_ZCTA), p(REL_ZCTA)
+    dhc = extracted(joinpath(dir, DHC_ZIP), ZCTA_INPUTS[DHC_ZIP]..., DHC_MEMBER, tmp)
+    checked(dhc, ZCTA_INPUTS[DHC_MEMBER]...)
+    return (gaz = gaz, dhc = dhc, rel = rel)
+end
+
+# ---- the territory ZIP ranges (cells 60 and 61) -------------------------------------------------------------------
+# Cell 60's list as the notebook states it, its comments included (the cell records that the list was drafted with
+# ChatGPT 4o): Hawaii's range commented out, so Hawaii is kept, and Puerto Rico's range ending at 00799, so the 40
+# Puerto Rico ZCTAs of 009xx are kept. The ZCTAs in these ranges are dropped from both files.
+const ZIP_TERRITORIES = [
+    # (96701, 96898),  # Hawaii (HI)
+    (96910, 96932),  # Guam (GU)
+    (96799, 96799),  # American Samoa (AS)
+    (96939, 96940),  # Palau (PW)
+    (96941, 96944),  # Federated States of Micronesia (FM)
+    (96950, 96952),  # Northern Mariana Islands (MP)
+    (00600, 00799),  # Puerto Rico (PR)
+    (00801, 00851)   # U.S. Virgin Islands (VI)
+]
+
+# cell 61: `x` lies in one of the ranges, bounds included
+function in_any_range(x, ranges)
+    for (b, e) in ranges
+        if b <= x <= e
+            return true
+        end
+    end
+    return false
+end
+
+# ---- the five-digit ZCTA frame (cells 62 to 68) -------------------------------------------------------------------
+# The five-digit ZCTA frame as cell 68 leaves it, before v0.2.8's change and v0.3.1's STFIP, which both ZIP scripts
+# build on:
+#   - the Gazetteer (cell 62), tab-separated, `LON` its last column, INTPTLONG, found by its stripped name (the file
+#     pads the name with spaces; the notebook took the seventh column, which is that column), the ZCTAs in the
+#     territory ranges dropped;
+#   - the population table (cell 63): `NAME` and `P1_001N` only, the row of labels below the column names removed
+#     (asserted to be that row), renamed `GEOID` and `POP`, `POP` parsed as Int64, `GEOID` the five digits after
+#     "ZCTA5 " parsed as Int64, the ZCTAs in the territory ranges dropped. The file begins with a UTF-8 byte-order mark,
+#     which CSV.jl reads past (v0.3.2 C0, pre-flight P3). The file is read from its bytes in memory, so the temporary
+#     copy can be removed while the script runs;
+#   - every ZCTA of each kept in the other (cells 64 and 67, asserted), the two joined on GEOID (cell 66, an inner
+#     join, the population on the left) with the columns `ZCTA5` (GEOID), `LAT` (INTPTLAT), `LON`, `POP`, `ALAND`
+#     (ALAND_SQMI) and `AWATER` (AWATER_SQMI);
+#   - `ISCUS`, whether the ZCTA's point lies in `CUS_LIMITS` (cell 68; `iscus`).
+# The order, made explicit: both files are in ascending ZCTA order and neither repeats a ZCTA (asserted), the join is
+# made in the population table's order (`order = :left`), and the joined rows are asserted to ascend.
+function zcta5frame(gazpath, dhcpath)
+    g = DataFrame(CSV.File(gazpath; delim = '\t'))
+    ilon = findfirst(n -> strip(n) == "INTPTLONG", names(g))
+    ilon === nothing && error("the ZCTA Gazetteer has no INTPTLONG column")
+    g.LON = g[:, ilon]
+    ng = nrow(g)
+    g = g[.!([in_any_range(x, ZIP_TERRITORIES) for x in g.GEOID]), :]
+
+    d = DataFrame(CSV.File(read(dhcpath)))[:, ["NAME", "P1_001N"]]
+    d.NAME[1] == "Geographic Area Name" || error("the population table's first row is not its row of labels")
+    popfirst!(d)
+    rename!(d, Dict("NAME" => "GEOID", "P1_001N" => "POP"))
+    d.POP = parse.(Int64, d.POP)
+    all(s -> occursin(r"^ZCTA5 \d{5}$", s), d.GEOID) || error("a population row's NAME is not \"ZCTA5 \" and five digits")
+    d.GEOID = replace.(d.GEOID, r"ZCTA5 " => "")
+    d.GEOID = parse.(Int64, d.GEOID)
+    nd = nrow(d)
+    d = d[.!([in_any_range(x, ZIP_TERRITORIES) for x in d.GEOID]), :]
+
+    eltype(g.GEOID) == eltype(d.GEOID) == Int64 || error("a ZCTA column is not Int64")
+    strictly_ascending(g.GEOID) || error("the ZCTA Gazetteer is not in ascending ZCTA order")
+    strictly_ascending(d.GEOID) || error("the population table is not in ascending ZCTA order")
+    ka, kb = setdiff(d.GEOID, g.GEOID), setdiff(g.GEOID, d.GEOID)
+    isempty(ka) || error("ZCTAs of the population table not in the Gazetteer: $ka")
+    isempty(kb) || error("ZCTAs of the Gazetteer not in the population table: $kb")
+    df = select(innerjoin(d, g, on = :GEOID, order = :left),
+                :GEOID => :ZCTA5, :INTPTLAT => :LAT, :LON, :POP, :ALAND_SQMI => :ALAND, :AWATER_SQMI => :AWATER)
+    nrow(df) == nrow(g) == nrow(d) || error("the ZCTAs joined are not every ZCTA of each file")
+    strictly_ascending(df.ZCTA5) || error("the joined ZCTAs are not in ascending order")
+    df.ISCUS = iscus(df.LON, df.LAT)
+    println("ZCTA Gazetteer: ", ng, " ZCTAs; ", ng - nrow(g), " in the territory ranges dropped, ", nrow(g), " kept")
+    println("population table: ", nd, " ZCTAs; ", nd - nrow(d), " in the territory ranges dropped, ", nrow(d), " kept")
+    println("ZCTA join: ", nrow(df), " ZCTAs, every one of each file, in ascending order")
+    return df
+end
+
+# ---- the state of a ZCTA (v0.3.1 MakePlan D4) ---------------------------------------------------------------------
+# THE RULE (v0.3.1 MakePlan D4, his "accept" at v0.3.1's Gate 1, as tools/v0_3_1/make_zcta_stfip.jl implements it):
+#   - a five-digit ZCTA takes the state holding the largest share of its land area, its county parts' AREALAND_PART
+#     summed by state;
+#   - a ZCTA with no land takes the state holding the largest share of its water area (AREAWATER_PART);
+#   - a tie goes to the smaller state FIPS code;
+#   - a three-digit ZCTA takes the state holding the most land summed over its five-digit members, each member's
+#     county parts counted in the state that holds them; with no land, the most water; a tie to the smaller code.
+# A ZCTA missing from the relationship file is a stop, never a guess.
+
+# The relationship file read as text: "|"-separated, one row for each part of a ZCTA in a county (GEOID_ZCTA5_20,
+# GEOID_COUNTY_20, and the part's land and water area in square meters, AREALAND_PART and AREAWATER_PART); a row with
+# no ZCTA is a county's area outside every ZCTA and is skipped; a county's state is the first two digits of its GEOID.
+# The header's first field carries the file's byte-order mark, which is stripped. Returns ZCTA5 => state => (land,
+# water) in m². Moved from make_zcta_stfip.jl unchanged in substance: the size and SHA-256 check that function made
+# first is `checked`'s, made by `zctainputs` before the file is read.
+function read_parts(path)
+    lines = readlines(path)
+    hdr = [lstrip(f, '﻿') for f in split(lines[1], '|')]
+    col(n) = something(findfirst(==(n), hdr), 0) > 0 ? findfirst(==(n), hdr) : error("no column $n in $path")
+    iz, ic, il, iw = col("GEOID_ZCTA5_20"), col("GEOID_COUNTY_20"), col("AREALAND_PART"), col("AREAWATER_PART")
+    parts = Dict{Int, Dict{Int, NTuple{2, Int}}}()       # ZCTA5 => state => (land, water)
+    for l in @view lines[2:end]
+        f = split(l, '|')
+        isempty(f[iz]) && continue                       # a county's area outside every ZCTA
+        occursin(r"^\d{5}$", f[iz]) && occursin(r"^\d{5}$", f[ic]) || error("unexpected row: $l")
+        z, st = parse(Int, f[iz]), parse(Int, f[ic][1:2])
+        d = get!(parts, z, Dict{Int, NTuple{2, Int}}())
+        a = get(d, st, (0, 0))
+        d[st] = (a[1] + parse(Int, f[il]), a[2] + parse(Int, f[iw]))
+    end
+    return parts
+end
+
+# the state holding the most land, else the most water; a tie to the smaller FIPS code (make_zcta_stfip.jl, unchanged)
+function pick(d::AbstractDict{Int, NTuple{2, Int}})
+    sts = sort!(collect(keys(d)))
+    k = sum(d[s][1] for s in sts) > 0 ? 1 : 2
+    best = sts[1]
+    for s in sts
+        d[s][k] > d[best][k] && (best = s)               # strictly greater: the smaller code keeps a tie
+    end
+    return best
+end
+
+# The five-digit form: each ZCTA5 of `zcta5` takes `pick` of its county parts by state. A ZCTA5 not in the file is a
+# stop. Prints the number of cross-state ZCTA5s, of those with no land, and of ties (make_zcta_stfip.jl's counts).
+function zcta5_stfip(parts, zcta5)
+    miss = [z for z in zcta5 if !haskey(parts, z)]
+    isempty(miss) || error("STOP: ZCTAs not in the relationship file: $miss")
+    st = Int[pick(parts[z]) for z in zcta5]
+    cross = count(z -> length(parts[z]) > 1, zcta5)
+    noland = count(z -> sum(v[1] for v in values(parts[z])) == 0, zcta5)
+    ties = [z for z in zcta5 if (d = parts[z]; k = sum(v[1] for v in values(d)) > 0 ? 1 : 2;
+                                 count(v -> v[k] == maximum(w[k] for w in values(d)), collect(values(d))) > 1)]
+    println("STFIP (five-digit rule): ", cross, " of ", length(zcta5), " ZCTA5s cross a state line; with no land: ",
+            noland, "; ties: ", length(ties), (isempty(ties) ? "" : " $ties"))
+    return st
+end
+
+# The three-digit form: each code of `zcta3` takes `pick` of its members' county parts summed by state, its members
+# being the ZCTA5s of `zcta5` whose first three digits are the code (the ZCTA5s the three-digit table aggregates). A
+# code without a member, or a member not in the file, is a stop. A ZCTA5 the file has and `zcta5` does not is noted and
+# not counted (make_zcta_stfip.jl's note; in the 2020 files, 96799, American Samoa, under 967). Prints the number of
+# codes whose members lie in more than one state.
+function zcta3_stfip(parts, zcta5, zcta3)
+    members = Dict{Int, Vector{Int}}()
+    for z in zcta5
+        push!(get!(members, z ÷ 100, Int[]), z)
+    end
+    filez3 = Dict{Int, Set{Int}}()
+    for z in keys(parts)
+        push!(get!(filez3, z ÷ 100, Set{Int}()), z)
+    end
+    st, mixed = Int[], 0
+    for c in zcta3
+        haskey(members, c) || error("STOP: ZCTA3 $c has no member among the ZCTA5s")
+        m = members[c]
+        all(z -> haskey(parts, z), m) || error("STOP: ZCTA3 $c has members the relationship file lacks")
+        extra = setdiff(get(filez3, c, Set{Int}()), Set(m))
+        isempty(extra) || println("note: ZCTA3 $c: the relationship file also has ZCTA5 $(sort!(collect(extra))), ",
+                                  "which is not a member; the members are used")
+        agg = Dict{Int, NTuple{2, Int}}()
+        for z in m, (s, v) in parts[z]
+            a = get(agg, s, (0, 0)); agg[s] = (a[1] + v[1], a[2] + v[2])
+        end
+        push!(st, pick(agg))
+        length(agg) > 1 && (mixed += 1)
+    end
+    println("STFIP (three-digit rule): ", mixed, " of ", length(zcta3), " ZCTA3s have members in more than one state")
+    return st
 end
