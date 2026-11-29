@@ -197,7 +197,7 @@ Geographic and population data for each U.S. county, including latitude-longitud
 Area data from [1], population and center of population data from [2], and CBSA data from [3]. `ISCUS` determined from `LAT` and `LON`.
 The table is made from the three files by `tools/data/make_uscounty.jl`, which records each file's SHA-256.
 
-1. U.S. Census Bureau, 2020 Gazetteer Files, [2020_Gaz_county_national.txt](https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2020_Gazetteer/2020_Gaz_county_national.zip)
+1. U.S. Census Bureau, 2020 Gazetteer Files, [2020_Gaz_counties_national.txt](https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2020_Gazetteer/2020_Gaz_counties_national.zip)
 
 2. U.S. Census Bureau, Centers of Population, [CenPop2020_Mean_CO.txt](https://www2.census.gov/geo/docs/reference/cenpop2020/county/CenPop2020_Mean_CO.txt)
 
@@ -524,7 +524,7 @@ Geographic and population data for each U.S. CSA. The latitude-longitude of each
 CSA delineations and classifications from [1]. Geographic and population data from `uscbsa()`. `ISCUS` determined from `LAT` and `LON`.
 The table is made from `uscounty()`'s three files by `tools/data/make_uscsa.jl`, which records each file's SHA-256.
 
-1. U.S. Census Bureau, 2023 Combined Statistical Area (CSA) Codes, [list2_2023.xls](https://www2.census.gov/programs-surveys/metro-micro/geographies/reference-files/2020/delineation-files/list2_2023.xls)
+1. U.S. Census Bureau, Core based statistical areas (CBSAs), metropolitan divisions, and combined statistical areas (CSAs), [list1_2023.xls](https://www2.census.gov/programs-surveys/metro-micro/geographies/reference-files/2023/delineation-files/list1_2023.xlsx)
 
 # Example
 ```julia

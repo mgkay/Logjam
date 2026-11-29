@@ -53,6 +53,11 @@ Census release goes through the same steps (`tools/data/`).
   other table and column is the same on both. The scripts keep the notebook's `sum`, with which the committed tables
   were made, and each of the three lists its rows on 1.13 in its header. The difference was accepted; the tables
   Logjam ships are the committed files on either version.
+- **Two source citations corrected (docstrings only).** `uscounty`'s first source names the 2020 county Gazetteer as
+  `2020_Gaz_counties_national.txt`, the file the Census publishes, where it read `2020_Gaz_county_national.txt` with
+  a link that does not resolve. `uscsa`'s source is list 1 of the 2023 delineation files, which holds the CSA codes
+  and titles the table is made from, where it cited list 2 (the principal cities) under a 2020 path that does not
+  resolve.
 
 ## v0.3.1
 
