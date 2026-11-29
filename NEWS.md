@@ -7,6 +7,53 @@ Census release goes through the same steps (`tools/data/`).
 
 **No migration:** no function, table or output changes.
 
+### Internal
+
+- **The seven census tables are made from the U.S. Census Bureau's files, byte for byte (MakePlan D2).** On Julia
+  1.12.6 each script below, run to a scratch directory, writes a CSV whose SHA-256 equals that of v0.3.1's
+  `data/<table>.csv` as git stores it, and a `.jls` that is that CSV read back, `isequal` to v0.3.1's with the same
+  element types; `data/` is unchanged. Each script checks every input's size and SHA-256 against its pin before it
+  reads any, makes no network call, and states in its header every step that made the table v0.3.1 ships (the cells
+  of `makeAggDemandData_good.ipynb` and every later change), its row order, which it asserts, its outputs and a
+  recorded run, on the pattern of v0.3.1's `make_usplace.jl`. A new Census release goes through the same steps, its
+  files' names, sizes and SHA-256s put in the script's pins. `test/test_census_tables.jl` checks that each table's
+  `.jls` is its CSV read back, value for value, with the element types v0.3.1 ships.
+- **`tools/data/make_uscounty.jl`: `uscounty`,** from the 2020 county Gazetteer, the 2020 county centers of
+  population and list 1 of the 2023 CBSA delineation files (the Census workbook saved as CSV, as its header states).
+- **`tools/data/make_uscbsa.jl`: `uscbsa`,** list 1 joined to the county base of the same three files and grouped by
+  CBSA.
+- **`tools/data/make_uscsa.jl`: `uscsa`,** the CBSAs of the same three files grouped by CSA.
+- **`tools/data/make_uscentract.jl`: `uscentract`,** from the 2020 tract Gazetteer and the 2020 tract centers of
+  population.
+- **`tools/data/make_uscenblkgrp.jl`: `uscenblkgrp`,** from the 2020 block-group centers of population and the 51
+  TIGER/Line 2020 block-group zips of the states and the District of Columbia, each zip's attribute table extracted
+  with `p7zip_jll` and read by a Base-Julia dBASE reader, so no zip or shapefile package is needed.
+- **`tools/data/make_uszcta5.jl`: `uszcta5`,** from the 2023 ZCTA Gazetteer, the 2020 DHC table P1 by ZCTA (as
+  data.census.gov exports it, a zip whose table is extracted and checked) and the 2020 ZCTA to County Relationship
+  File for `STFIP`.
+- **`tools/data/make_uszcta3.jl`: `uszcta3`,** the five-digit ZCTAs of the same three files grouped by their first
+  three digits, with `STFIP` from the members' land by state.
+- **`tools/data/census_common.jl`, the scripts' shared helpers (MakePlan D7).** Included by each script: the input
+  check and the zip extraction (`p7zip_jll` and `SHA` are Julia standard libraries, so no dependency is added), the
+  dBASE reader of v0.3.1's `make_placebox.jl`, the continental-U.S. box and its inclusive point test, the drop of
+  the territories, the county base and list 1, the notebook's two centroid formulas, the CBSA and five-digit ZCTA
+  frames, v0.3.1's rule for a ZCTA's state (moved from `tools/v0_3_1/make_zcta_stfip.jl`, which is unchanged), and
+  the write step, which asserts that the CSV reads back as the table built.
+- **Two steps no file recorded are stated and asserted (MakePlan D3).** `make_uscentract.jl` drops the 566 tracts of
+  population 0, which reproduces the table's 83,848 tracts (the drop first appears in the `.jls` of 2026-03-06, and
+  v0.2.8 carried it into the CSV); it asserts that the rows it drops are exactly those tracts. The block-group table
+  keeps its 1,343 rows of population 0, as shipped. `make_uszcta3.jl` keeps the 890 populated three-digit groups (of
+  892, less 202 and 753, which have no population), with `ISCUS` the `all` of each group's members, which reproduces
+  the table as shipped since the fix of 2026-01-31; the notebook's in-place filter on `ISCUS`, which left 884
+  groups, is the cell it omits.
+- **On Julia 1.13 three tables differ in the last digits of a few centers (round `v032c0`).** Byte identity is held
+  on Julia 1.12.6. On 1.13 `make_uscbsa.jl` (3 of 918 rows), `make_uscsa.jl` (1 of 180) and `make_uszcta3.jl` (385
+  of 890) write a center's `LON` or `LAT` 1 to 4 units in the last place from the committed value, because Julia
+  1.13's `sum` adds 16 or more terms in a different order (uscsa's row through the CBSA center it is built on); every
+  other table and column is the same on both. The scripts keep the notebook's `sum`, with which the committed tables
+  were made, and each of the three lists its rows on 1.13 in its header. The difference was accepted; the tables
+  Logjam ships are the committed files on either version.
+
 ## v0.3.1
 
 An additive release. It adds Logjam's U.S. road network, derived from FAF5 (`usrdnode`, `usrdlink`, `usrdnodemap`):

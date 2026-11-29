@@ -195,6 +195,7 @@ Geographic and population data for each U.S. county, including latitude-longitud
 
 # Sources
 Area data from [1], population and center of population data from [2], and CBSA data from [3]. `ISCUS` determined from `LAT` and `LON`.
+The table is made from the three files by `tools/data/make_uscounty.jl`, which records each file's SHA-256.
 
 1. U.S. Census Bureau, 2020 Gazetteer Files, [2020_Gaz_county_national.txt](https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2020_Gazetteer/2020_Gaz_county_national.zip)
 
@@ -306,6 +307,7 @@ Geographic and population data for each U.S. census tract, including latitude-lo
 
 # Sources
 Area data from [1]. Population and center of population data from [2].
+The table is made from the two files by `tools/data/make_uscentract.jl`, which records each file's SHA-256.
 
 1. U.S. Census Bureau, 2020 Gazetteer Files, [2020_Gaz_tract_national.txt](https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2020_Gazetteer/2020_Gaz_tract_national.zip)
 
@@ -345,6 +347,8 @@ Unlike the other census loaders, block groups carry no `NAME` or `ST` column: bl
 
 # Sources
 Area data from [1]. Population and center of population data from [2]. `ISCUS` determined from `LAT` and `LON`.
+The table is made from [2] and from the 51 files of [1], one for each state and the District of Columbia, by
+`tools/data/make_uscenblkgrp.jl`, which records each file's SHA-256.
 
 1. U.S. Census Bureau, TIGER/Line Shapefiles for 2020 Census Block Groups, [https://www2.census.gov/geo/tiger/TIGER2020/BG/]
 
@@ -389,6 +393,7 @@ was added in v0.3.1 as the last one, so every column before it is as it was (Mak
 
 # Sources
 Geographic data derived from [1]. Population data derived from [2]. `ISCUS` determined from `LAT` and `LON`. `STFIP` determined from [3].
+The table is made from the three files by `tools/data/make_uszcta5.jl`, which records each file's SHA-256.
 
 1. U.S. Census Bureau, 2023 Gazetteer Files, [2023_Gaz_zcta_national.txt](https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2023_Gazetteer/2023_Gaz_zcta_national.zip)
 
@@ -448,6 +453,7 @@ was added in v0.3.1 as the last one, so every column before it is as it was.
 
 # Sources
 All data derived from `uszcta5`.
+The table is made from `uszcta5`'s three files by `tools/data/make_uszcta3.jl`, which records each file's SHA-256.
 
 # Example
 ```julia
@@ -481,6 +487,8 @@ Geographic and population data for each U.S. CBSA. The latitude-longitude of eac
 
 # Sources
 CBSA delineations and classifications from [1]. Geographic and population data from `uscounty()`.
+The table is made from `uscounty()`'s three files, [1] among them, by `tools/data/make_uscbsa.jl`, which records each
+file's SHA-256.
 
 1. U.S. Census Bureau, Core based statistical areas (CBSAs), metropolitan divisions, and combined statistical areas (CSAs), [list1_2023.xls](https://www2.census.gov/programs-surveys/metro-micro/geographies/reference-files/2023/delineation-files/list1_2023.xlsx)
 
@@ -514,6 +522,7 @@ Geographic and population data for each U.S. CSA. The latitude-longitude of each
 
 # Sources
 CSA delineations and classifications from [1]. Geographic and population data from `uscbsa()`. `ISCUS` determined from `LAT` and `LON`.
+The table is made from `uscounty()`'s three files by `tools/data/make_uscsa.jl`, which records each file's SHA-256.
 
 1. U.S. Census Bureau, 2023 Combined Statistical Area (CSA) Codes, [list2_2023.xls](https://www2.census.gov/programs-surveys/metro-micro/geographies/reference-files/2020/delineation-files/list2_2023.xls)
 
