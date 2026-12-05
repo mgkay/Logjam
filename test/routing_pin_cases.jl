@@ -65,6 +65,9 @@ const RPIN_MOVED = Dict{String,String}(
     "rtc_cw_truck_shapes" => "CR42",
     "rtc_53_capacity_fields_ignored" => "CR42",
     "rtc_53_nonzero_diagonal_time_matrix" => "CR42+CR43",
+    # G5 (5), v0.3.3: rteTC refuses a list that is not a route; the pin's first call, RPIN_L30[1:4] (each shipment once),
+    # becomes the route of the same four shipments, each picked up in that order and then delivered in that order
+    "util_rteTC_values" => "G5",
 )
 
 # CR 58 (K7c): a route the exported mincostinsert, twoopt or savings returns lists the
@@ -218,7 +221,7 @@ function rtpin_cases()
     add("util_rte2loc_with_truck", () -> (sh = RPIN_SH30[[1, 4], :]; tr = (b = [1], e = [1]);
         _rp((rte2loc([1, 2, 1, 2], sh, tr), rte2loc([1, 2, 1, 2], sh, (b = 3, e = 4))))))
     add("util_rteTC_values", () -> (D = _rp_D30(); sh = RPIN_SH30;
-        _rp((rteTC(RPIN_L30[1:4], sh, D), rteTC([1, 1], sh, D), rteTC([1, 2, 2, 1], sh, D), rteTC([1, 2, 1, 2], sh, D, (b = [1], e = [1]))))))
+        _rp((rteTC(vcat(RPIN_L30[1:4], RPIN_L30[1:4]), sh, D), rteTC([1, 1], sh, D), rteTC([1, 2, 2, 1], sh, D), rteTC([1, 2, 1, 2], sh, D, (b = [1], e = [1]))))))
 
     # ---- Lecture 5.2 Ex. 1: six cities, three shipments --------------------------------------------------
     add("l52_ex1_rteTC", () -> (d = _readoracle("routing_52_ex1"); sh = DataFrame(b = _ivec(d, "b"), e = _ivec(d, "e"));

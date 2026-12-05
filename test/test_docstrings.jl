@@ -49,6 +49,7 @@ const _DOC_ALLOW = Dict{String,String}(
     "FAF5_IDX" => "the FAF5 node map's key column, named for the data product (matches the pin-name shape)",
     "JSON3" => "the JSON3 package's name (matches the tracking-ID shape in backticks)",
     "X0" => "ala's starting-locations argument (matches the tracking-ID shape); added at component 3",
+    "TC1" => "pairwisesavings' and savings' keyword, the independent cost of each shipment (matches the tracking-ID shape in backticks); added at component 4",
 )
 
 _docstrip(s) = strip(s, ['(', ')', '`', ',', ';', ' '])
@@ -150,20 +151,6 @@ const PENDING = Tuple{String,String,String}[
     ("thin", "Tuple{AbstractDataFrame, AbstractDataFrame}", "src/roadtools.jl"),
     ("tracepath", "Tuple{AbstractVector{<:AbstractVector{<:Integer}}, Integer, Integer}", "src/roadtools.jl"),
     ("x2ln", "Tuple{AbstractVector{<:Integer}, AbstractVector{<:Integer}, AbstractVector{<:Real}}", "src/roadtools.jl"),
-    ("mincostinsert", "Tuple{Any, AbstractVector, Any}", "src/routetools.jl"),
-    ("pairwisesavings", "Tuple{Any, Any}", "src/routetools.jl"),
-    ("rte2idx", "Tuple{AbstractVector{<:Integer}}", "src/routetools.jl"),
-    ("rte2ldmx", "Tuple{AbstractVector}", "src/routetools.jl"),
-    ("rte2loc", "Union{Tuple{Any, Any}, Tuple{Any, Any, Any}}", "src/routetools.jl"),
-    ("rteTC", "Union{Tuple{Any, Any, Any}, NTuple{4, Any}}", "src/routetools.jl"),
-    ("rtesegsum", "Tuple{AbstractVector{<:Integer}, AbstractVector}", "src/routetools.jl"),
-    ("savings", "Tuple{Any, Any}", "src/routetools.jl"),
-    ("scanTW", "NTuple{4, Any}", "src/routetools.jl"),
-    ("sh2rte", "Tuple{AbstractVector{<:Integer}, AbstractVector{<:AbstractVector{<:Integer}}}", "src/routetools.jl"),
-    ("subtours", "Tuple{AbstractVector{<:Integer}}", "src/routetools.jl"),
-    ("twoopt", "Tuple{AbstractVector, AbstractMatrix}", "src/routetools.jl"),
-    ("twoopt", "Tuple{AbstractVector{<:AbstractVector{<:Integer}}, Any}", "src/routetools.jl"),
-    ("twoopt", "Tuple{Any, Any}", "src/routetools.jl"),
 ]
 
 @testset "docstrings: the controls" begin

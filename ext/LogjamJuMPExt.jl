@@ -7,7 +7,7 @@
 # which `TSP` calls and which needs neither package, is core's.
 module LogjamJuMPExt
 
-using Logjam: Logjam, subtours, snapvals
+using Logjam: Logjam, snapvals
 using JuMP: JuMP, Model, @variable, @objective, @constraint, set_silent, set_attribute, set_time_limit_sec,
             optimize!, termination_status, objective_value, value, relative_gap, solve_time
 using HiGHS: HiGHS
@@ -46,7 +46,7 @@ function Logjam.TSP(c::AbstractMatrix)
             error(termination_status(model))
         succ = [findfirst(j -> j ≠ i && value(x[i, j]) > 0.5, V)  # a solved binary can be 0.9999999
                 for i ∈ V]             # the node after each node
-        S = subtours(succ)
+        S = Logjam._subtours(succ)         # a permutation by construction, so the checked method is not needed
         push!(rounds, (TC = objective_value(model), S = S))
         if length(S) == 1              # a single tour: done
             return (TC = objective_value(model), tour = [S[1]; S[1][1]],

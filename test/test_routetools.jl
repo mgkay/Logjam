@@ -1608,14 +1608,23 @@ end
 @testset "[P9, CR 42, S8] Logjam.scanTW equals Lecture 5.3's scanTW" begin
     m = lecture53_module(:L53_scan)
     rng = Xoshiro(7)
+    nfirst = 0                                   # the draws whose first stop's window is shorter than its service
     for _ in 1:300
         n = rand(rng, 2:9)
         t = [0.0; rand(rng, n - 1) * 3]; u = rand(rng, n) * 0.5
         ℓ = cumsum(rand(rng, n) * 2); h = ℓ .+ rand(rng, n) * 3
         rand(rng) < 0.3 && (ℓ[rand(rng, 1:n)] = -Inf); rand(rng) < 0.3 && (h[rand(rng, 1:n)] = Inf)
         a, b = Logjam.scanTW(t, u, ℓ, h), lecture53_call(m, :scanTW, t, u, ℓ, h)
-        @test isequal(a, b)
+        if ℓ[1] + u[1] > h[1]
+            # G6 (v0.3.3): Logjam tests the first stop's service as it tests every later stop's, and reports `Inf`; the
+            # lecture's copy does not test it (its result is a schedule that starts before the window opens)
+            nfirst += 1
+            @test a[1] == Inf
+        else
+            @test isequal(a, b)
+        end
     end
+    @test nfirst == 16
     @test Logjam.scanTW([0, 1, 2, 1, 1], zeros(5), [6, 8, 12, 15, 18], [18, 11, 14, 18, 24])[1] == 8
 end
 
@@ -2818,4 +2827,171 @@ end
     sh52 = getfield(E2_L52, :sh1)
     @test _e2_out(() -> savings(h52, sh52))[2] == ""
     @test _e2_out(() -> pairwisesavings(h52, sh52))[2] == ""
+end
+
+# ==== v0.3.3 (CR 66, component 4): the routing functions refuse an input no reading of the argument admits ====
+# Each name has a refusal test, a nearest-valid-input test (the same call with the one fault mended is accepted
+# and returns what v0.3.2 returned), and where the entry check is new a kept-meaning test. Helpers are _c66r_*.
+
+_c66r_thrown(f) = try f(); nothing catch e e end
+_c66r_refuses(f, text) = (e = _c66r_thrown(f); e isa ArgumentError && occursin(text, e.msg))
+
+@testset "CR 66 (v0.3.3) routing: segcost, isorigin, rte2loc, rtesegsum, rte2idx, sh2rte, rte2ldmx" begin
+    C3 = [0 1 2; 3 0 4; 5 6 0]
+    shr = DataFrame(b = [1, 3, 5], e = [2, 4, 6], q = [10, 10, 10])
+    @testset "segcost" begin
+        @test _c66r_refuses(() -> segcost([1, 4], C3), "segcost: `loc[2]` = 4 is not a location of `C` (1:3).")
+        @test _c66r_refuses(() -> segcost([1, 2], [0 NaN; 1 0]), "segcost: `C[1, 2]` must not be NaN or negative; got NaN.")
+        @test _c66r_refuses(() -> segcost([1, 2], [0 -1; 1 0]), "must not be NaN or negative")
+        @test segcost([1, 3, 2], C3) == [2, 6]            # nearest valid input
+        @test segcost([1, 2], [0 Inf; 1 0]) == [Inf]      # Inf is a legal cost (a forbidden arc)
+        @test segcost([2, 2], [0 1; 1 7]) == [7]          # a diagonal cost is read as it was
+        @test isempty(segcost(Int[], C3)) && isempty(segcost([1], C3))
+    end
+    @testset "isorigin" begin
+        @test _c66r_refuses(() -> isorigin([1, 2, 1, 1]), "isorigin: each shipment must appear exactly twice in `rte`; 1 appears 3 times.")
+        @test _c66r_refuses(() -> isorigin([1, 2, 1]), "2 appears once")
+        @test isorigin([1, 2, 1, 2]) == Bool[1, 1, 0, 0]
+        @test isorigin(["a", "b", "a", "b"]) == Bool[1, 1, 0, 0]
+        @test isorigin([1000000, 5, 1000000, 5]) == Bool[1, 1, 0, 0]   # wide labels take the Dict path
+        @test isempty(isorigin(Int[]))
+    end
+    @testset "rte2loc" begin
+        @test _c66r_refuses(() -> rte2loc([1, 2, 1], shr), "rte2loc: each shipment must appear exactly twice in `rte`; 2 appears once.")
+        @test _c66r_refuses(() -> rte2loc([1, 4, 1, 4], shr), "rte2loc: shipment 4 of `rte` is not a row of `sh` (1:3).")
+        @test _c66r_refuses(() -> rte2loc([1, 1], DataFrame(b = [1])), "rte2loc: `sh` must have columns `b` and `e`.")
+        @test rte2loc([1, 2, 2, 1], shr) == [1, 3, 4, 2]
+        @test rte2loc([[1, 1], [3, 3]], shr) == [[1, 2], [5, 6]]
+        @test rte2loc([1, 1], shr, (b = [1, 2], e = [6])) == [1, 2, 1, 2, 6]
+        @test rte2loc([1, 1, 2, 2], shr, (b = 1, e = 1)) == [1, 1, 2, 3, 4, 1]
+        @test rte2loc([1, 1], (b = [7], e = [8])) == [7, 8]
+        @test isempty(rte2loc(Int[], shr))
+    end
+    @testset "rtesegsum" begin
+        @test _c66r_refuses(() -> rtesegsum([1, 2, 1, 2], [1.0]), "rtesegsum: `x` has no value for shipment 2 (it has 1).")
+        @test _c66r_refuses(() -> rtesegsum([1, 1], [NaN]), "rtesegsum: `x[1]` must be a finite number; got NaN.")
+        @test _c66r_refuses(() -> rtesegsum([1, 2, 1], [1, 2]), "must appear exactly twice")
+        @test rtesegsum([1, 2, 1, 2], [10, -5]) == [10, 5, -5]
+        @test rtesegsum([1, 2, 1, 2], [1, 2, 3, 4]) == [1, 3, 2]    # x longer than needed: the extra is unread
+        @test rtesegsum([1, 2, 1, 2], [1.5, 2.5]) == [1.5, 4.0, 2.5]
+        @test isempty(rtesegsum(Int[], Int[]))
+    end
+    @testset "rte2idx" begin
+        @test _c66r_refuses(() -> rte2idx([1, 2, 1]), "rte2idx: each shipment must appear exactly twice in `rte`; 2 appears once.")
+        @test rte2idx([2, 1, 2, 1]) == [2, 1]
+        @test rte2idx([[1, 1], [2, 2]]) == [[1], [2]]
+        @test isempty(rte2idx(Int[])) && isempty(rte2idx(Vector{Int}[]))
+    end
+    @testset "sh2rte" begin
+        @test _c66r_refuses(() -> sh2rte([0, 1]), "sh2rte: `idx` must hold shipment numbers of 1 or more; got 0.")
+        @test _c66r_refuses(() -> sh2rte(shr, [[4, 4]]), "sh2rte: shipment 4 of `R` is not a row of `sh` (1:3).")
+        @test _c66r_refuses(() -> sh2rte(1:3, [[1, 1], [1, 1]]), "sh2rte: shipment 1 is on more than one route of `R`.")
+        @test sh2rte(1:3, [[1, 1]]) == (rte = [[1, 1], [2, 2], [3, 3]], idx1 = [2, 3])
+        @test sh2rte([2, 3], [[1, 2, 1, 2]]) == (rte = [[1, 2, 1, 2], [3, 3]], idx1 = [3])
+        @test sh2rte(shr, [[3, 3]]) == (rte = [[3, 3], [1, 1], [2, 2]], idx1 = [1, 2])
+        @test sh2rte(shr).rte == [[1, 1], [2, 2], [3, 3]]
+    end
+    @testset "rte2ldmx" begin
+        @test _c66r_refuses(() -> rte2ldmx([1.5, 1.5]), "rte2ldmx: `rte` must be a vector of shipment numbers (integers).")
+        @test _c66r_refuses(() -> rte2ldmx([1, 2, 1]), "must appear exactly twice")
+        @test rte2ldmx([1, 2, 1, 2]) == [[1, 2]]
+        @test isempty(rte2ldmx(Int[]))
+    end
+end
+
+@testset "CR 66 (v0.3.3) routing: scanTW, and G6 (the first stop's window is tested)" begin
+    @test _c66r_refuses(() -> Logjam.scanTW([0, 1], [0], [0, 0], [1, 1]), "scanTW:")
+    @test _c66r_refuses(() -> Logjam.scanTW(Int[], Int[], Int[], Int[]), "scanTW: the route must have at least one stop.")
+    @test _c66r_refuses(() -> Logjam.scanTW([0, -1], [0, 0], [0, 0], [1, 1]), "scanTW: `t[2]` must be a finite, non-negative time; got -1.")
+    @test _c66r_refuses(() -> Logjam.scanTW([0, 1], [0, NaN], [0, 0], [1, 1]), "scanTW: `u[2]` must be a finite, non-negative time; got NaN.")
+    @test _c66r_refuses(() -> Logjam.scanTW([0, 1], [0, 0], [NaN, 0], [1, 1]), "scanTW: `ℓ[1]` must not be NaN.")
+    @test _c66r_refuses(() -> Logjam.scanTW([0, 1], [0, 0], [0, 0], [1, NaN]), "scanTW: `h[2]` must not be NaN.")
+    @test _c66r_refuses(() -> Logjam.scanTW([0, 1], [0, 0], [Inf, 0], [Inf, 1]), "scanTW:")
+    # G6 option B: a first stop reached after it closes is infeasible, as every later stop already was.
+    @test Logjam.scanTW([0, 1], [2, 0], [0, 0], [1, 10])[1] == Inf            # first stop: service 2 after it closes at 1
+    @test Logjam.scanTW([0, 1], [0, 2], [0, 0], [10, 1])[1] == Inf            # the same window at stop 2 already agreed
+    @test Logjam.scanTW([0, 1], [1, 0], [0, 0], [1, 10]) == (2.0, [0.0, 2.0], [0.0, 2.0], [0.0, 2.0])   # exactly at the close: feasible
+    @test Logjam.scanTW([0], [0], [0], [1]) == (0.0, [0.0], [0.0], [0.0])
+    @test Logjam.scanTW([0, 1], [0, 0], [-Inf, 0], [Inf, 5])[1] == 1.0        # an open window is unchanged
+    @test Logjam.scanTW([0, 1], [0, 0], [Inf, 0], [5, 9])[1] == Inf           # opens never: infeasible, as before
+end
+
+@testset "CR 66 (v0.3.3) routing: rteTC" begin
+    Dr = [  0 300  30 280  60 335
+          300   0 280  30 335  60
+           30 280   0 250  90 340
+          280  30 250   0 340  90
+           60 335  90 340   0 275
+          335  60 340  90 275   0]
+    shr = DataFrame(b = [1, 3, 5], e = [2, 4, 6], q = [10, 10, 10])
+    rt = [1, 2, 1, 2]
+    base = rteTC(rt, shr, Dr)
+    @test _c66r_refuses(() -> rteTC([1, 2, 1], shr, Dr), "rteTC: each shipment must appear exactly twice in `rte`; 2 appears once.")
+    @test _c66r_refuses(() -> rteTC([1, 4, 1, 4], shr, Dr), "rteTC: shipment 4 of `rte` is not a row of `sh` (1:3).")
+    @test _c66r_refuses(() -> rteTC(rt, shr, [0 300 NaN 280 60 335; Dr[2:end, :]]), "rteTC: `C[1, 3]` must not be NaN or negative; got NaN.")
+    @test _c66r_refuses(() -> rteTC(rt, shr, Dr, (Kwt = -1,)), "rteTC: `tr.Kwt` must be non-negative; got -1.")
+    @test _c66r_refuses(() -> rteTC(rt, DataFrame(b = [1, 3, 5], e = [2, 4, 6], q = [NaN, 1, 1]), Dr, (Kwt = 100,)), "rteTC: `sh.q[1]` must be a finite, non-negative weight; got NaN.")
+    @test _c66r_refuses(() -> rteTC(rt, shr, Dr, (Kcu = 100,)), "Shipments must have a column \"s\" (density) for the cube capacity check.")
+    @test _c66r_refuses(() -> rteTC(rt, shr, Dr, (b = [1, 2], e = [1, 2]); full = true), "rteTC: `tr.b` and `tr.e` must each be one location")
+    # kept meaning: no truck, no limits, no windows is the plain route cost, and a satisfied limit changes nothing
+    @test base == rteTC(rt, shr, Dr, (Kwt = 1000,))
+    # G5 (5): a list that is not a route is refused; the v0.3.2 pin called rteTC(RPIN_L30[1:4], ...), each shipment once
+    @test _c66r_refuses(() -> rteTC(RPIN_L30[1:4], RPIN_SH30, _rp_D30()), "rteTC: each shipment must appear exactly twice in `rte`")
+    @test rteTC(vcat(RPIN_L30[1:4], RPIN_L30[1:4]), RPIN_SH30, _rp_D30()) > 0   # the same four shipments as a route
+end
+
+@testset "CR 66 (v0.3.3) routing: twoopt, mincostinsert, pairwisesavings, savings, subtours" begin
+    Ct = [0 4 9 7; 4 0 3 8; 9 3 0 5; 7 8 5 0.0]
+    @testset "twoopt(π, C)" begin
+        @test _c66r_refuses(() -> twoopt([1, 2, 3, 1], [0 1 2; 1 0 1]), "twoopt: `C` must be a square matrix; got 2×3.")
+        @test _c66r_refuses(() -> twoopt([1, 2, 5, 1], Ct), "is not a location of `C` (1:4)")
+        @test _c66r_refuses(() -> twoopt([1, 2, 3, 4], Ct), "twoopt: `π` must be a closed tour (`π[1] == π[end]`); got [1, 2, 3, 4].")
+        @test _c66r_refuses(() -> twoopt([1, 2, 3, 4, 1], [0 NaN 1 1; 4 0 3 8; 9 3 0 5; 7 8 5 0.0]), "twoopt: `C[1, 2]` must not be NaN or negative; got NaN.")
+        @test _c66r_refuses(() -> twoopt([1, 2, 3, 4, 1], [0 -4 9 7; 4 0 3 8; 9 3 0 5; 7 8 5 0.0]), "must not be NaN or negative")
+        r = twoopt([1, 2, 3, 4, 1], Ct)
+        @test r isa NamedTuple || r isa Tuple || r isa AbstractVector
+        # G8(c), option A: an Inf in an asymmetric C is a legal cost; the delta method may stop at a costlier tour
+        Ci = [0 4 Inf 7; 4 0 3 8; 9 3 0 5; 7 8 5 0.0]
+        @test _c66r_thrown(() -> twoopt([1, 2, 3, 4, 1], Ci)) === nothing
+    end
+    @testset "twoopt(r, rTCh) and twoopt(R, ...)" begin
+        h = rt -> Float64(sum(abs.(diff(rt))))
+        @test _c66r_refuses(() -> twoopt([1, 2, 3], h), "twoopt: `r` must be a route")
+        @test _c66r_refuses(() -> twoopt([1, 2, 1, 2], rt -> NaN), "twoopt: the route cost `rTCh` returned NaN for")
+        @test _c66r_refuses(() -> twoopt([[1, 2, 1, 2], [3, 3]], rt -> NaN), "returned NaN")
+        @test _c66r_thrown(() -> twoopt([1, 2, 1, 2], h)) === nothing
+    end
+    @testset "mincostinsert" begin
+        h = rt -> Float64(sum(abs.(diff(rt))))
+        @test _c66r_refuses(() -> mincostinsert(1, [1, 2, 1, 2], h), "mincostinsert: shipment 1 is already on `rte`.")
+        @test _c66r_refuses(() -> mincostinsert(3, [1, 2, 1, 2], rt -> NaN), "mincostinsert: the route cost `rteTCh` returned NaN for")
+        @test _c66r_thrown(() -> mincostinsert(3, [1, 2, 1, 2], h)) === nothing
+    end
+    @testset "pairwisesavings and savings" begin
+        shs = DataFrame(b = [1, 3, 5], e = [2, 4, 6])
+        Ds = [  0 300  30 280  60 335
+              300   0 280  30 335  60
+               30 280   0 250  90 340
+              280  30 250   0 340  90
+               60 335  90 340   0 275
+              335  60 340  90 275   0]
+        h = rt -> rteTC(rt, shs, Ds)
+        for f in (pairwisesavings, savings)
+            @test _c66r_refuses(() -> f(h, shs; TC1 = [1.0, 2.0]), "Independent shipment total cost must equal number of shipments.")
+            @test _c66r_refuses(() -> f(h, shs; TC1 = [1.0, NaN, 2.0]), "$(nameof(f)): `TC1[2]` must not be NaN.")
+            @test _c66r_refuses(() -> f(rt -> NaN, shs), "returned NaN")
+        end
+        @test _c66r_thrown(() -> pairwisesavings(h, shs)) === nothing
+        @test _c66r_thrown(() -> savings(h, shs)) === nothing
+        @test savings(h, shs; ijs = nothing) == savings(h, shs)          # explicit `nothing` now means the default
+        @test _c66r_refuses(() -> savings(h, shs; ijs = [1 1 5.0]), "savings: `ijs` pairs shipment 1 with itself.")
+        @test _c66r_refuses(() -> savings(h, shs; ijs = [1 9 5.0]), "Incorrect savings list input: a shipment index is outside 1:3.")
+        @test _c66r_refuses(() -> savings(h, shs; ijs = [1.5 2 5.0]), "savings: `ijs` must hold shipment numbers; got 1.5.")
+    end
+    @testset "subtours" begin
+        @test _c66r_refuses(() -> Logjam.subtours([1, 2, 4]), "subtours: `succ` must be a permutation of 1:3; 4 is outside 1:3.")
+        @test _c66r_refuses(() -> Logjam.subtours([2, 2, 1]), "subtours: `succ` must be a permutation of 1:3; 2 appears")
+        @test Logjam.subtours([2, 1, 3]) == [[1, 2], [3]] || sort(sort.(Logjam.subtours([2, 1, 3]))) == [[1, 2], [3]]
+        @test length(Logjam.subtours([2, 3, 1])) == 1
+    end
 end

@@ -1624,8 +1624,8 @@ _pr_shipments() = DataFrame(b = [2, 3, 10, 7, 6], e = [8, 4, 1, 5, 9])          
         @test length(methods(plotroute!)) == 3
         fig, ax = makemap(cities.LON, cities.LAT; doRoadbkgd = false)
         h1 = plotroute!(ax, XY[1:4, 1], XY[1:4, 2])
-        h2 = plotroute!(ax, [1, 2], sh, XY)                         # one route: a vector of shipment indices
-        h3 = plotroute!(ax, [[1, 2], [3, 4, 5]], sh, XY)            # several routes
+        h2 = plotroute!(ax, [1, 2, 1, 2], sh, XY)                   # one route: a vector of shipment indices, each twice (C4: rte2loc refuses a list that is not a route)
+        h3 = plotroute!(ax, [[1, 2, 1, 2], [3, 4, 5, 3, 4, 5]], sh, XY)            # several routes
         @test h1 isa NamedTuple && h2 isa NamedTuple && h3 isa NamedTuple
         @test keys(h1) == (:lines, :arrows) && keys(h2) == (:lines, :arrows) && keys(h3) == (:lines, :arrows)
         @test h1.lines isa Lines && h1.arrows isa Scatter
