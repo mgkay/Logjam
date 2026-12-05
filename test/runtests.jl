@@ -54,3 +54,5 @@ if haskey(ENV, "LOGJAM_NETWORK_TESTS")
     _runfile("test_osm_network.jl")
     _runfile("test_LogjamNominatimExt.jl")
 end
+
+_runfile("test_docstrings.jl")     # v0.3.3: no development notes in any docstring (runs last, with every extension loaded)
