@@ -1528,8 +1528,8 @@ end
 """
     Logjam.TSP(c) -> (TC, tour, rounds)
 
-The optimal tour of a traveling salesman problem (TSP) on the arc costs `c`, by Lecture 5.1's math-programming
-formulation (`@mdl-tsp`, the DFJ formulation): a binary `x[i, j]` for each arc `i ≠ j`, one if the tour goes from
+The optimal tour of a traveling salesman problem (TSP) on the arc costs `c`, by the DFJ math-programming
+formulation: a binary `x[i, j]` for each arc `i ≠ j`, one if the tour goes from
 node `i` directly to node `j`; minimize ``\\sum_{i,j} c_{ij} x_{ij}`` subject to (a) each node left once,
 (b) each node entered once, and (c), single tour, ``\\sum_{i \\in S} \\sum_{j \\in S} x_{ij} \\le |S| - 1`` for each
 subset ``S`` of the nodes, neither empty nor all of them.
@@ -1549,6 +1549,18 @@ the tour is proved optimal rather than within HiGHS's default gap of 0.01%.
 - `c`: square matrix of arc costs, `c[i, j]` the cost from node `i` to node `j`, for `n ≥ 2` nodes; symmetric or
   not. The diagonal is not read.
 
+# Assumes
+- `c` is a square matrix with at least two nodes. Refused with an `ArgumentError` otherwise.
+- No arc cost off the diagonal is `NaN`. Refused with an `ArgumentError` otherwise.
+- Every arc cost off the diagonal is non-negative. Refused with an `ArgumentError` otherwise.
+- Every arc cost off the diagonal is finite. Refused with an `ArgumentError` otherwise: an arc that is not allowed
+  is given a large finite cost, since the solver takes no infinite coefficient.
+- The diagonal is not read, so any value stands there (`NaN`, `Inf` or negative). Not checked: a stated meaning.
+- Every round ends `OPTIMAL`. Not checked, since it is known only after each solve; an `ErrorException` names the
+  status of a round that does not.
+- `c` is in one unit of cost, with `c[i, j]` the cost from node `i` to node `j`. Not checked: an orientation and a
+  unit are not in the numbers.
+
 # Returns
 A `NamedTuple` `(; TC, tour, rounds)`:
 - `TC`: the optimal tour's cost, HiGHS's objective value (`Float64`).
@@ -1556,11 +1568,12 @@ A `NamedTuple` `(; TC, tour, rounds)`:
 - `rounds`: one `(; TC, S)` for each round, in order: the round's cost and its cycles, `Logjam.subtours` of its
   solution. The last round's `S` is the tour, as a single cycle.
 
-Throws an `ArgumentError` for a matrix that is not square or has fewer than two nodes, and an `ErrorException`
-naming HiGHS's termination status when a round does not end `OPTIMAL`.
+Throws an `ArgumentError` for a matrix that is not square, has fewer than two nodes, or holds an arc cost off the
+diagonal that is `NaN`, negative or infinite, and an `ErrorException` naming HiGHS's termination status when a round
+does not end `OPTIMAL`.
 
 # Example
-Lecture 5.1's Ex. 2, the ten North Carolina cities of over 100,000 people under great circle distances, in three
+The ten North Carolina cities of over 100,000 people, under great circle distances, in three
 rounds: the assignment problem's four subtours, then three, then the tour. (Shown, not run when the manual is built:
 the manual's environment does not load JuMP and HiGHS.)
 
@@ -1584,10 +1597,7 @@ julia> [length(rd.S) for rd in nc10.rounds]      # the subtours of each round
 ```
 
 # Notes
-- Source: Lecture 5.1 Sec. 2's implementation rung (`5-rte-1.qmd`), which its Exs. 2, 3 and 4 solve, repeated by
-  Lecture 5.3 (Code block 9) for the optimal tour of its 30 customers; this is that definition, the lecture's body
-  in its order (CR 45). **Declared `public`, not exported** (D10): the body is the lecture's lesson, so a lecture's
-  own `TSP`, defined after `using Logjam`, does not collide with it.
+- Public, not exported: call it `Logjam.TSP`, so a script's own `TSP` does not collide with it.
 - HiGHS has no lazy-constraint callback, so each round is a new solve of one model that grows by the constraints
   added. Which subtours a round finds is the solution HiGHS returns, so the number of rounds can differ between
   HiGHS versions; the optimal cost cannot.

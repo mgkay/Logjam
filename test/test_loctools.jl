@@ -1458,3 +1458,270 @@ end
     @test uflxchg(kk, Ck, 1:3) == uflxchg(kk, Ck, [1, 2, 3])
     @test which(uflxchg, Tuple{Vector{Float64},Matrix{Float64},Vector{Int}}) === which(uflxchg, Tuple{Any,Any,UnitRange{Int}})
 end
+
+# ==== v0.3.3 (CR 66): the location functions refuse an input no reading of the argument admits ====
+# Each refusal has a test that the violating input raises the check's message, and a test that the nearest valid input
+# at the same boundary is still answered as v0.3.2 answered it. The values of the kept meanings and of the nearest valid
+# inputs were measured on v0.3.2 (Julia 1.12.6) before the checks were written.
+
+# what a call throws, or `nothing`
+_c66_thrown(f) = try f(); nothing catch e e end
+_c66_msg(e) = e isa Union{ErrorException, ArgumentError} ? e.msg : sprint(showerror, e)
+# `f()` raises an exception of type `T` whose message contains `text`
+_c66_refuses(f, T, text) = (e = _c66_thrown(f); e isa T && occursin(text, _c66_msg(e)))
+
+@testset "CR 66 (v0.3.3): ufladd, ufldrop, uflxchg, ufl, pmedian" begin
+    k = [8, 8, 10, 8, 9, 8]
+    C = [ 0  3  7 10  6  4
+          3  0  4  7  6  7
+          7  4  0  3  6  8
+         10  7  3  0  7  8
+          6  6  6  7  0  2
+          4  7  8  8  2  0]
+    kI = [8, 8, Inf, 8, 9, 8]                  # site 3 may not be opened
+    Cd = [1 Inf Inf; Inf 1 Inf; Inf Inf 1]     # each EF is allowed only its own site
+    kd = [1, 1, 1]
+    C1 = float.(C); C1[[1, 3, 4, 5, 6], 1] .= Inf    # EF 1 is allowed only site 2
+    names = ((:ufladd, (k, C) -> ufladd(k, C)),
+             (:ufldrop, (k, C) -> ufldrop(k, C)),
+             (:uflxchg, (k, C) -> uflxchg(k, C, [1, 2])),
+             (:ufl, (k, C) -> ufl(k, C; verbose = false)),
+             (:pmedian, (k, C) -> pmedian(2, C; verbose = false)))
+
+    @testset "C: a matrix, with a row and a column, no NaN, no negative cost" begin
+        for (fn, f) in names
+            pre = "$fn: `C` must"
+            @test _c66_refuses(() -> f(1, [1.0, 2.0, 3.0]), ErrorException, "$pre be a matrix")
+            Cn = float.(C); Cn[2, 1] = NaN
+            @test _c66_refuses(() -> f(k, Cn), ErrorException, "$pre not contain NaN")
+            Cm = float.(C); Cm[1, 1] = -100
+            @test _c66_refuses(() -> f(k, Cm), ErrorException, "$pre be non-negative")
+            @test _c66_refuses(() -> f(1, zeros(3, 0)), ErrorException, "$pre have at least one")
+        end
+        # the zero cost and the zero-row case: a row is refused where the function has no other word on it
+        for f in (ufladd, ufldrop, ufl)
+            @test _c66_refuses(() -> f(1, zeros(0, 3)), ErrorException, "must have at least one row")
+        end
+        @test _c66_refuses(() -> uflxchg(1, zeros(0, 3), Int[]), ErrorException, "uflxchg: `y` must contain at least one site")
+        # the nearest valid input: a zero cost is a cost, one column is an EF
+        @test ufladd(k, zeros(6, 6))[2] == 8.0
+        @test ufladd([3, 1, 2], zeros(3, 1))[1] == [2]
+        @test pmedian(2, zeros(3, 1); verbose = false)[1] == [1, 2]
+    end
+
+    @testset "an Inf in C is an EF that may not be served from that site (G2, kept)" begin
+        @test ufladd(k, C1)[1:2] == ([2, 6], 32.0)
+        @test ufldrop(k, C1)[1:2] == ([2, 4, 6], 32.0)
+        Cz = float.(C); Cz[:, 2] .= Inf        # EF 2 has no allowed site
+        y, TC, _ = ufldrop(k, Cz)
+        @test y == 1:6 && TC == Inf             # reported, not refused
+        @test uflxchg(kd, Cd, [1, 2])[1:2] == ([1, 2], Inf)
+        @test ufladd(kd, Cd; y = [1])[1:2] == ([1], Inf)
+        @test pmedian(2, C1; verbose = false)[2] < Inf
+    end
+
+    @testset "k: an Inf fixed cost is a site that may not be opened (G8 (a))" begin
+        @test ufl(kI, C; verbose = false)[1:2] == ([2, 6], 32.0)         # ADD and EXCHANGE never open it
+        @test ufladd(kI, C; p = 5)[1:2] == ([1, 2, 4, 5, 6], 44.0)         # exactly the sites that can open
+        @test _c66_refuses(() -> ufladd(kI, C; p = 6), ErrorException, "ufladd: `p` = 6 sites cannot open: only 5 can")
+        @test ufladd(kI, C; y = [3])[1:2] == ([3], Inf)                     # an open Inf site is reported
+        @test _c66_refuses(() -> ufladd(kI, C; y = [3], p = 2), ErrorException, "only 1 can")
+        @test ufladd(kI, C; y = [3], p = 1)[1:2] == ([3], Inf)
+        @test _c66_refuses(() -> ufldrop(kI, C), ErrorException, "ufldrop: a site with `k = Inf` may not be opened, but site 3 is open at the start")
+        @test _c66_refuses(() -> ufldrop(kI, C; y = [1, 3]), ErrorException, "site 3 is open at the start")
+        @test ufldrop(kI, C; y = [1, 2, 4, 5, 6])[1:2] == ufldrop(k, C; y = [1, 2, 4, 5, 6])[1:2]
+        @test _c66_refuses(() -> uflxchg(kI, C, [3, 6]), ErrorException, "uflxchg: a site with `k = Inf` may not be opened, but site 3 is open at the start")
+        @test uflxchg(kI, C, [2, 6])[1] != [3, 6] && uflxchg(kI, C, [2, 6])[2] < Inf   # site 3 is never swapped in
+        for f in (ufladd, ufl)                  # a scalar Inf opens nothing: ADD has no first site
+            @test _c66_refuses(() -> f(Inf, C), ErrorException, "no single site can serve every EF at a finite cost")
+        end
+    end
+
+    @testset "ADD: a first site that serves every EF (T-ufladd-10)" begin
+        @test _c66_refuses(() -> ufladd(kd, Cd), ErrorException, "ufladd: no single site can serve every EF at a finite cost, so ADD cannot open a first site.")
+        @test _c66_refuses(() -> ufladd(kd, Cd; p = 3), ErrorException, "ufladd: no single site can serve every EF")
+        @test _c66_refuses(() -> ufl(kd, Cd; verbose = false), ErrorException, "ufl: no single site can serve every EF")
+        @test _c66_refuses(() -> pmedian(2, Cd; verbose = false), ErrorException, "pmedian: no single site can serve every EF")
+        Cu = [1 1 1; Inf 1 Inf; Inf Inf 1]        # site 1 serves every EF
+        @test ufladd(kd, Cu)[1] == [1]
+    end
+
+    @testset "DROP: a site that can be closed at a finite cost until p remain (T-ufldrop-11)" begin
+        @test _c66_refuses(() -> ufldrop(kd, Cd; p = 2), ErrorException, "ufldrop: no open site can be closed at a finite cost, so DROP cannot reach `p` sites.")
+        @test ufldrop(kd, Cd; p = 3)[1] == [1, 2, 3]       # nothing to close
+        Cu = [1 1 1; Inf 1 Inf; Inf Inf 1]
+        @test ufldrop(kd, Cu; p = 2)[1] == [1, 3]            # site 2 is the first of the two cheapest closings
+    end
+
+    @testset "y: whole-number sites, within p (T-ufladd-12, -17, T-ufldrop-18, T-uflxchg-11)" begin
+        @test _c66_refuses(() -> ufladd(k, C; y = [2.5]), ErrorException, "ufladd: `y` must contain site indices between 1 and 6.")
+        @test _c66_refuses(() -> ufldrop(k, C; y = [2.5]), ErrorException, "ufldrop: `y` must contain site indices between 1 and 6.")
+        @test _c66_refuses(() -> ufladd(k, C; y = [NaN]), ErrorException, "site indices")
+        @test ufladd(k, C; y = [2.0]) == ufladd(k, C; y = [2])             # a whole-number float is read as the site
+        @test _c66_refuses(() -> ufladd(k, C; y = [1, 2, 3], p = 2), ErrorException, "ufladd: `y` must not have more than `p` sites (got 3 with p = 2).")
+        @test ufladd(k, C; y = [1, 2], p = 2)[1] == [1, 2]
+        @test _c66_refuses(() -> ufldrop(k, C; y = [1, 2], p = 4), ErrorException, "ufldrop: `y` must have at least `p` sites (got 2 with p = 4).")
+        @test ufldrop(k, C; y = [1, 2, 4, 6], p = 4)[1] == [1, 2, 4, 6]
+        @test ufldrop(k, C; y = Int[]) == ufldrop(k, C)                    # an empty `y` opens every site (D5)
+        @test ufldrop(k, C; y = Int[])[1:2] == ([2, 4, 6], 32.0)
+        @test _c66_refuses(() -> uflxchg(k, C, Int[]), ErrorException, "uflxchg: `y` must contain at least one site.")
+        @test uflxchg(k, C, [2])[1] == [2]                                  # one open site: no swap, y as given
+    end
+
+    @testset "pmedian: p an integer; verbose a Bool" begin
+        @test _c66_refuses(() -> pmedian(2.5, C; verbose = false), ErrorException, "pmedian: `p` must be an integer between 1 and 6 (got 2.5).")
+        @test _c66_refuses(() -> pmedian(2.0, C; verbose = false), ErrorException, "pmedian: `p` must be an integer between 1 and 6 (got 2.0).")
+        @test pmedian(2, C; verbose = false)[1:2] == ([3, 6], 13.0)
+        @test _c66_thrown(() -> pmedian(2, C; verbose = 1)) isa TypeError
+        @test _c66_thrown(() -> ufl(k, C; verbose = 1)) isa TypeError
+    end
+
+    @testset "the unchecked bodies give the answers of the public methods" begin
+        kv = float.(k)
+        @test Logjam._ufladd(:ufladd, kv, C, Int[], nothing)[1:2] == ufladd(k, C)[1:2]
+        @test Logjam._ufladd(:ufladd, kv, C, Int[], 3)[1:2] == ufladd(k, C; p = 3)[1:2]
+        @test Logjam._ufldrop(:ufldrop, kv, C, collect(1:6), nothing)[1:2] == ufldrop(k, C)[1:2]
+        @test Logjam._ufldrop(:ufldrop, kv, C, collect(1:6), 4)[1:2] == ufldrop(k, C; p = 4)[1:2]
+        @test Logjam._uflxchg(kv, C, [2, 6])[1:2] == uflxchg(k, C, [2, 6])[1:2] == ([3, 6], 31.0)
+        @test ufl(k, C; verbose = false)[1:2] == ([3, 6], 31.0)
+    end
+end
+
+@testset "CR 66 (v0.3.3): ala" begin
+    P = [0.0 0.0; 1.0 0.0; 1.0 1.0; 0.0 1.0]
+    w = ones(4)
+    X0 = [0.2 0.2; 0.8 0.8]
+    alaq(args...; kw...) = ala(args...; verbose = false, kw...)
+    Wc = sparse([1, 1, 2, 2], 1:4, 1.0, 2, 4)
+    contract(X) = (Wc, sum(Wc .* dists(X, P, 2)))
+
+    @testset "X0 and P: a row, finite" begin
+        @test _c66_refuses(() -> alaq(zeros(0, 2), w, P; dist = 2), ErrorException, "ala: `X0` must have at least one row (an NF).")
+        X1 = copy(X0); X1[1, 1] = NaN
+        @test _c66_refuses(() -> alaq(X1, w, P; dist = 2), ErrorException, "ala: `X0` must be finite.")
+        Pn = copy(P); Pn[1, 1] = NaN
+        @test _c66_refuses(() -> alaq(X0, w, Pn; dist = 2), ErrorException, "ala: `P` must be finite.")
+        Pi = copy(P); Pi[1, 1] = Inf
+        @test _c66_refuses(() -> alaq(X0, w, Pi; dist = 2), ErrorException, "ala: `P` must be finite.")
+        @test alaq(X0, w, P; dist = 2)[2] > 0
+        @test alaq(X0[1:1, :], w, P; dist = 2)[2] > 0                    # one NF is an NF
+    end
+
+    @testset "n in ala(n, ...): at least 1, from a P with a row and finite entries" begin
+        @test _c66_refuses(() -> alaq(0, w, P; dist = 2), ErrorException, "ala: `n` must be at least 1.")
+        @test _c66_refuses(() -> alaq(-1, contract, P; dist = 2), ErrorException, "ala: `n` must be at least 1.")
+        @test _c66_refuses(() -> alaq(2, w, zeros(0, 2); dist = 2), ErrorException, "ala: `P` must be a matrix with at least one row (an EF).")
+        Pn = copy(P); Pn[2, 2] = NaN
+        @test _c66_refuses(() -> alaq(2, w, Pn; dist = 2), ErrorException, "ala: `P` must be finite.")
+        @test alaq(1, w, P; dist = 2, rng = Xoshiro(1))[2] > 0
+        # the start is the one `randX` draws: the stream is the same as through the public `randX`
+        @test alaq(2, w, P; dist = 2, rng = Xoshiro(3)) == alaq(randX(P, 2; rng = Xoshiro(3)), w, P; dist = 2, rng = Xoshiro(3))
+    end
+
+    @testset "w: finite, non-negative, a positive sum; read only by the default allocate" begin
+        for (bad, text) in (([1.0, -5.0, 1.0, 1.0], "ala: `w` must be non-negative."),
+                            ([1.0, NaN, 1.0, 1.0], "ala: `w` must be finite."),
+                            ([1.0, Inf, 1.0, 1.0], "ala: `w` must be finite."),
+                            (zeros(4), "ala: `w` must have a positive sum."))
+            @test _c66_refuses(() -> alaq(X0, bad, P; dist = 2), ErrorException, text)
+            # a caller's allocate never reads `w`, so nothing is said of it
+            r = _c66_thrown(() -> alaq(X0, bad, P; dist = 2, alloc = contract))
+            @test !(r isa ErrorException && occursin("`w` must", r.msg))
+        end
+        @test alaq(X0, [1.0, 0.0, 1.0, 1.0], P; dist = 2)[2] >= 0           # a zero weight is a weight
+    end
+
+    @testset "latitude: between -90 and 90, where a default step reads the great-circle metric" begin
+        Pg = [-78.64 35.78; -80.84 35.23; -79.79 36.07; -77.94 34.23]
+        wg = [469.0, 897.0, 299.0, 123.0]
+        X0g = [-78.6 35.8; -80.0 35.5]
+        Pl = copy(Pg); Pl[1, 2] = 95.0
+        text = "ala: latitudes in `X0` and `P` must be between -90 and 90 for a great-circle `dist`."
+        @test _c66_refuses(() -> alaq(X0g, wg, Pl), ErrorException, text)
+        @test _c66_refuses(() -> alaq(X0g, wg, Pl; unit = :km), ErrorException, text)
+        X0l = copy(X0g); X0l[2, 2] = -91.0
+        @test _c66_refuses(() -> alaq(X0l, wg, Pg), ErrorException, text)
+        @test alaq(X0g, wg, Pl; dist = 2)[2] > 0                             # no great circle, no latitude
+        @test alaq(X0g, wg, Pl; alloc = X -> (sparse([1, 1, 2, 2], 1:4, wg, 2, 4), 1.0),
+                  locate = (W, X) -> X)[2] == 1.0                           # both handles: the metric is not read
+        Pe = copy(Pg); Pe[1, 2] = 90.0
+        @test alaq(X0g, wg, Pe; dist = 2)[2] > 0
+        @test alaq(X0g, wg, Pg)[2] > 0                                       # valid latitudes: answered as before
+    end
+
+    @testset "the handles: the shape of what each returns, at each return" begin
+        @test _c66_refuses(() -> alaq(X0, w, P; dist = 2, alloc = X -> Wc), ErrorException, "ala: `alloc` must return `(W, TC)` with `W` of size 2 by 4.")
+        @test _c66_refuses(() -> alaq(X0, w, P; dist = 2, alloc = X -> (sparse([1, 1, 2, 2, 3], [1, 2, 3, 4, 4], 1.0, 3, 4), 1.0)),
+                           ErrorException, "with `W` of size 2 by 4.")
+        @test _c66_refuses(() -> alaq(X0, contract, P; dist = 2, locate = (W, X) -> X[1:1, :]),
+                           ErrorException, "ala: `locate` must return an n by d matrix of NF locations")
+        @test _c66_refuses(() -> alaq(X0, contract, P; dist = 2, locate = (W, X) -> vec(X)),
+                           ErrorException, "ala: `locate` must return an n by d matrix of NF locations")
+        X, TC, W = alaq(X0, contract, P; dist = 2)                           # valid handles: answered
+        @test size(X) == (2, 2) && W == Wc && TC > 0
+        @test alaq(X0, contract, P; dist = 2, locate = (W, X) -> X)[2] == contract(X0)[2]
+    end
+
+    @testset "fewer distinct locations than NFs: kept, with its warning and its answer (G9)" begin
+        P4 = [0.0 0.0; 0.0 0.0; 1.0 1.0; 1.0 1.0]
+        X3 = [0.0 0.0; 1.0 1.0; 5.0 5.0]
+        r = @test_logs (:warn, r"still allocated no EF") match_mode = :any alaq(X3, w, P4; dist = 2)
+        @test r[2] == 0.0
+    end
+end
+
+@testset "CR 66 (v0.3.3): randX and wcentroid" begin
+    @testset "randX: a column, finite" begin
+        P = [0 0; 2 0; 2 3]
+        @test _c66_refuses(() -> randX(zeros(3, 0), 2), ErrorException, "randX: `P` must have at least one column.")
+        @test _c66_refuses(() -> randX([0.0 NaN; 1.0 1.0], 2), ErrorException, "randX: `P` must be finite.")
+        @test _c66_refuses(() -> randX([0.0 Inf; 1.0 1.0], 2), ErrorException, "randX: `P` must be finite.")
+        @test _c66_refuses(() -> randX([NaN 1.0], 2), ErrorException, "randX: `P` must be finite.")   # a one-point P too
+        @test _c66_refuses(() -> randX(P, 0), ErrorException, "n must be positive")                  # the existing words
+        @test _c66_refuses(() -> randX(zeros(0, 2), 1), ErrorException, "P must have at least one point")
+        @test size(randX(zeros(3, 1), 2)) == (2, 1)                                                  # one column is a dimension
+        @test randX([1.0 2.0], 3) == [1.0 2.0; 1.0 2.0; 1.0 2.0]                                     # one point, n times
+        Random.seed!(1); a = rand()
+        Random.seed!(1); randX([1.0 2.0], 3); b = rand()
+        @test a == b                                                                                 # nothing was drawn
+        @test Logjam._randX(P, 5, Xoshiro(1)) == randX(P, 5; rng = Xoshiro(1))
+    end
+
+    @testset "wcentroid: weights, lengths, coordinates, latitudes" begin
+        LON = [-78.64, -80.84, -79.79, -77.94]
+        LAT = [35.78, 35.23, 36.07, 34.23]
+        w = [469.0, 897.0, 299.0, 123.0]
+        P = hcat(LON, LAT)
+        base = wcentroid(LON, LAT, w)
+        @test round(base.LON; digits = 4) == -79.8886 && round(base.LAT; digits = 4) == 35.4459
+        # refusals, the three-argument form raising ErrorException and the matrix form ArgumentError
+        for (wbad, text) in (([469.0, 897.0, 299.0, -897.0], "wcentroid: `w` must be non-negative."),
+                             ([469.0, Inf, 299.0, 123.0], "wcentroid: `w` must be finite."),
+                             ([1.0], "wcentroid: `LON`, `LAT` and `w` must have the same length."),
+                             ([1.0, 1.0, 1.0], "wcentroid: `LON`, `LAT` and `w` must have the same length."))
+            @test _c66_refuses(() -> wcentroid(LON, LAT, wbad), ErrorException, text)
+        end
+        @test _c66_refuses(() -> wcentroid(P, [469.0, 897.0, 299.0, -897.0]), ArgumentError, "wcentroid: `w` must be non-negative.")
+        @test _c66_refuses(() -> wcentroid(P, [469.0, Inf, 299.0, 123.0]), ArgumentError, "wcentroid: `w` must be finite.")
+        @test _c66_refuses(() -> wcentroid(P, [1.0]), ArgumentError, "wcentroid: `w` must have one entry per row of `P`.")
+        LONn = copy(LON); LONn[2] = NaN
+        @test _c66_refuses(() -> wcentroid(LONn, LAT, w), ErrorException, "wcentroid: `LON` and `LAT` must be finite.")
+        @test _c66_refuses(() -> wcentroid(hcat(LONn, LAT), w), ArgumentError, "wcentroid: `LON` and `LAT` must be finite.")
+        LATi = copy(LAT); LATi[2] = Inf
+        @test _c66_refuses(() -> wcentroid(LON, LATi, w), ErrorException, "wcentroid: `LON` and `LAT` must be finite.")
+        LAT1 = copy(LAT); LAT1[3] = 100.0
+        @test _c66_refuses(() -> wcentroid(LON, LAT1, w), ErrorException, "wcentroid: `LAT` must be between -90 and 90.")
+        @test _c66_refuses(() -> wcentroid(hcat(LON, LAT1), w), ArgumentError, "wcentroid: `LAT` must be between -90 and 90.")
+        # the existing refusals keep their words (a NaN weight, a NaN latitude, a latitude that zeroes the cos-weighted sum)
+        @test _c66_refuses(() -> wcentroid(LON, LAT, [1.0, NaN, 1.0, 1.0]), ErrorException, "wcentroid: sum of weights must be positive.")
+        @test _c66_refuses(() -> wcentroid(LON, [35.78, NaN, 36.07, 34.23], w), ErrorException, "sum of cos(lat)-weights must be positive")
+        @test _c66_refuses(() -> wcentroid([-80.0, -81.0], [100.0, 120.0], [1.0, 1.0]), ErrorException, "sum of cos(lat)-weights must be positive")
+        # the nearest valid inputs: a zero weight, a latitude at a pole, one continuous range across 180
+        @test wcentroid(LON, LAT, [469.0, 897.0, 299.0, 0.0]) isa NamedTuple
+        r = wcentroid([-80.0, 10.0], [35.0, 90.0], [1.0, 1.0])
+        @test r.LAT == 62.5 && r.LON ≈ -80.0              # a pole adds to the latitude mean only
+        @test wcentroid([179.0, -179.0], [0.0, 0.0], [1.0, 1.0]).LON == 0.0   # averaged as given (stated meaning)
+        @test wcentroid([179.0, 181.0], [0.0, 0.0], [1.0, 1.0]).LON == 180.0
+        @test wcentroid(P, w) == wcentroid(LON, LAT, w)
+    end
+end

@@ -26,13 +26,43 @@ end
 
 # A fresh Vector{Int} of the caller's sites, so no routine ever grows or reorders the caller's `y` (CR 5).
 function _ufl_y(fn, y, n)
+    all(e -> e isa Real && isinteger(e) && 1 <= e <= n, y) || error("$fn: `y` must contain site indices between 1 and $n.")
     yv = collect(Int, y)
-    all(i -> 1 <= i <= n, yv) || error("$fn: `y` must contain site indices between 1 and $n.")
     allunique(yv) || error("$fn: `y` must not repeat a site.")
     return yv
 end
 
 _ufl_p(fn, p, n) = (p === nothing || 1 <= p <= n) || error("$fn: `p` must be between 1 and $n.")
+
+# `C` is a matrix (so `size(C)` has an `n` and an `m`), before anything reads its shape.
+_ufl_mat(fn, C) = C isa AbstractMatrix ||
+    error("$fn: `C` must be a matrix, one row per candidate site and one column per EF.")
+
+# The checks on the entries of `C`, in one pass: no NaN and no negative cost (an `Inf` is kept: that EF may not be served
+# from that site). `rows` is false where the function's other checks already imply a row (`uflxchg` has a site in `y`,
+# `pmedian` a `p` between 1 and `n`).
+function _ufl_C(fn, C, rows = true)
+    n, m = size(C)
+    if rows
+        n >= 1 && m >= 1 || error("$fn: `C` must have at least one row (a candidate site) and one column (an EF).")
+    else
+        m >= 1 || error("$fn: `C` must have at least one column (an EF).")
+    end
+    for c in C
+        isnan(c) && error("$fn: `C` must not contain NaN.")
+        c < 0 && error("$fn: `C` must be non-negative.")
+    end
+    return nothing
+end
+
+# A fixed cost of `Inf` means the site may not be opened, so DROP and EXCHANGE, which subtract the fixed cost of a site
+# they close (`Inf - Inf` is NaN), refuse a starting set that holds one.
+function _ufl_kopen(fn, k, y)
+    i = findfirst(i -> isinf(k[i]), y)
+    i === nothing || error("$fn: a site with `k = Inf` may not be opened, but site $(y[i]) is open at the start; ",
+                           "give a starting `y` without the sites whose `k` is infinite.")
+    return nothing
+end
 
 # Cheapest and second-cheapest open site for every EF (columns of `Cy`, one row per open site), and the
 # row of the cheapest: dropping or swapping out a site costs only the EFs it was serving (Matlog's c1).
@@ -60,11 +90,11 @@ Greedy ADD construction heuristic for uncapacitated facility location.
 
 Iteratively opens the new facility (NF) giving the greatest cost reduction until no
 improvement is possible. With `p`, it opens NFs until **exactly** `p` are open, whether or not
-each one lowers the cost (Matlog: "add exactly `p` NFs").
+each one lowers the cost.
 
 # Arguments
 - `k`: Fixed cost. Scalar (same cost at every NF site) or length-`n` vector, `k[i]` = cost
-  of opening an NF at candidate site `i`. Must be non-negative.
+  of opening an NF at candidate site `i`. Must be non-negative; `Inf` means the site may not be opened.
 - `C`: `n`×`m` variable-cost matrix over `n` candidate NF sites and `m` existing facilities
   (EFs); `C[i,j]` = cost of serving EF `j` from an NF at site `i`.
 - `y`: indices of the initially-open NF sites (default: empty — start from scratch). The
@@ -73,13 +103,30 @@ each one lowers the cost (Matlog: "add exactly `p` NFs").
   This is a target and not a cap: the call opens `p` sites even where the cost rises.
   Must be between 1 and `n`.
 
+# Assumes
+- `k` is a scalar or has one entry per row of `C`. Refused with an error otherwise.
+- Every fixed cost is non-negative. Refused with an error otherwise (a negative cost or `NaN`).
+- A fixed cost of `Inf` means the site may not be opened. Not checked: a stated meaning. ADD never opens such a
+  site, and a `p` larger than the number of sites that can open is refused with an error. A starting `y` that holds
+  one is kept and reported: the cost is `Inf` and no site is added.
+- `C` is a matrix, one row per candidate site and one column per EF, with at least one of each. Refused with an
+  error otherwise.
+- `C` holds no `NaN` and no negative cost. Refused with an error otherwise.
+- An `Inf` in `C` means EF `j` may not be served from site `i`. Not checked: a stated meaning. ADD never takes a
+  step whose cost is `Inf`.
+- With no site open at the start, some one site serves every EF at a finite cost, since ADD's first site must.
+  Refused with an error otherwise (where the first site is sought).
+- A starting `y` that leaves some EF with no allowed site is improved only by a site that reaches every such EF.
+  Reported: if none does, the cost is `Inf`, and with `p` fewer than `p` sites can come back.
+- `y` holds whole-number site indices between 1 and `n`, and repeats no site. Refused with an error otherwise.
+- `p` is an integer between 1 and `n`, and `y` has at most `p` sites. Refused with an error otherwise.
+- The rows of `C` are the candidate sites, its columns the EFs, and `k` and `C` share one unit of cost. Not checked:
+  an orientation and a unit are not in the numbers.
+
 # Returns
 - `(y, TC, W)`: indices of the open NF sites, **sorted**; total cost
   `TC = sum(k[y]) + sum(C[allocated])`; and the `n`×`m` sparse allocation matrix `W`,
   `W[i,j] = 1` if EF `j` is served by the NF at site `i` (a tie goes to the lower site index).
-
-An error is thrown for a `k` of the wrong length or with a negative entry, a `y` that is out of
-range or repeats a site, and a `p` outside `1:n`.
 
 # Example
 Example 8.8 in Francis, *Facility Layout and Location*, 2nd ed. (Daskin, *Network and
@@ -101,8 +148,8 @@ y, TC, W = ufladd(k, C)
 ([2, 6], 32.0)
 ```
 
-Starting from the open site `y = [1]` on the same data (Matlog's `ufladd(k, C, 1)`): the sites
-come back sorted and the caller's `y0` is left as it was.
+Starting from the open site `y = [1]` on the same data: the sites come back sorted and the
+caller's `y0` is left as it was.
 
 ```jldoctest
 k = [8, 8, 10, 8, 9, 8]
@@ -121,8 +168,7 @@ y, TC, W = ufladd(k, C; y = y0)
 ([1], [1, 4], 32.0)
 ```
 
-`p = 3` opens exactly three sites, one more than the unconstrained ADD stops at (Matlog's
-`ufladd(k, C, [], 3)`):
+`p = 3` opens exactly three sites, one more than the unconstrained ADD stops at:
 
 ```jldoctest
 k = [8, 8, 10, 8, 9, 8]
@@ -142,14 +188,33 @@ y, TC, W = ufladd(k, C; p = 3)
 
 # References
 - R.L. Francis, L.F. McGinnis, J.A. White, *Facility Layout and Location: An Analytical
-  Approach*, 2nd ed., Ex. 8.8; M.S. Daskin, *Network and Discrete Location*, 1995,
-  Fig. 7.2. Ported from Matlog `ufladd`.
+  Approach*, 2nd ed., Example 8.8; M.S. Daskin, *Network and Discrete Location*, 1995,
+  Fig. 7.2.
+
+# Extended help
+Ported from Matlog `ufladd`. With `p` it adds exactly `p` NFs, as Matlog's "add exactly `p` NFs" does. The call
+`ufladd(k, C; y = y0)` is Matlog's `ufladd(k, C, y0)`, and `ufladd(k, C; p = 3)` is Matlog's `ufladd(k, C, [], 3)`.
 """
 function ufladd(k, C; y = Int[], p::Union{Int, Nothing} = nothing)
+    _ufl_mat(:ufladd, C)
     n, m = size(C)
     k = _ufl_k(:ufladd, k, n)
     y = _ufl_y(:ufladd, y, n)                  # a copy: the caller's `y` is never grown (CR 5)
     _ufl_p(:ufladd, p, n)
+    _ufl_C(:ufladd, C)
+    if p !== nothing
+        length(y) <= p || error("ufladd: `y` must not have more than `p` sites (got $(length(y)) with p = $p).")
+        # an `Inf` fixed cost may not be opened: with one open at the start nothing is added, else every finite `k` can open
+        cap = any(i -> isinf(k[i]), y) ? length(y) : count(isfinite, k)
+        p <= cap || error("ufladd: `p` = $p sites cannot open: only $cap can, since a site with `k = Inf` may not be opened.")
+    end
+    return _ufladd(:ufladd, k, C, y, p)
+end
+
+# The body of `ufladd`, unchecked: `ufl` and `pmedian` call it on arguments they have checked once. `k` is the resolved
+# length-`n` vector and `y` a vector of sites the body may grow; `fn` names the caller in the one refusal it makes.
+function _ufladd(fn, k, C, y, p)
+    n, m = size(C)
     c1 = fill(Inf, m)                          # cheapest open site for each EF (Matlog's c1)
     for i in y
         c1 = min.(c1, @view C[i, :])
@@ -165,7 +230,10 @@ function ufladd(k, C; y = Int[], p::Union{Int, Nothing} = nothing)
                 TC, i = TC′, i′
             end
         end
-        i == 0 && break
+        if i == 0
+            isempty(y) && error("$fn: no single site can serve every EF at a finite cost, so ADD cannot open a first site.")
+            break
+        end
         if (p === nothing && TC < TCᵒ) || (p isa Int && length(y) < p)
             push!(y, i)
             ksum += k[i]
@@ -191,13 +259,34 @@ remain, whether or not each closure lowers the cost.
 
 # Arguments
 - `k`: Fixed cost. Scalar (same cost at every NF site) or length-`n` vector, `k[i]` = cost
-  of opening an NF at candidate site `i`. Must be non-negative.
+  of opening an NF at candidate site `i`. Must be non-negative; `Inf` means the site may not be opened.
 - `C`: `n`×`m` variable-cost matrix over `n` candidate NF sites and `m` existing facilities
   (EFs); `C[i,j]` = cost of serving EF `j` from an NF at site `i`.
-- `y`: indices of the initially-open NF sites (default: all NF sites open). The caller's
-  vector is never changed.
+- `y`: indices of the initially-open NF sites (default: all NF sites open; an empty `y` also
+  opens them all). The caller's vector is never changed.
 - `p`: the number of NFs to leave open (default: `nothing`, drop until no improvement).
   Must be between 1 and `n`.
+
+# Assumes
+- `k` is a scalar or has one entry per row of `C`. Refused with an error otherwise.
+- Every fixed cost is non-negative. Refused with an error otherwise (a negative cost or `NaN`).
+- A fixed cost of `Inf` means the site may not be opened, so no site with one is open at the start. Refused with an
+  error otherwise, which includes the default start (every site open) when any `k` is `Inf`: give a `y` without
+  those sites.
+- `C` is a matrix, one row per candidate site and one column per EF, with at least one of each. Refused with an
+  error otherwise.
+- `C` holds no `NaN` and no negative cost. Refused with an error otherwise.
+- An `Inf` in `C` means EF `j` may not be served from site `i`. Not checked: a stated meaning. DROP never closes a
+  site that is the only one allowed for some EF.
+- Without `p`, a starting set that leaves some EF with no allowed site is returned as it stands. Reported: the cost
+  is `Inf`.
+- With `p`, at each step some open site can be closed at a finite cost, until `p` remain. Refused with an error
+  otherwise (where the closing is sought).
+- An empty `y` opens every site, as no `y` does. Not checked: a stated meaning.
+- `y` holds whole-number site indices between 1 and `n`, and repeats no site. Refused with an error otherwise.
+- `p` is an integer between 1 and `n`, and a given `y` has at least `p` sites. Refused with an error otherwise.
+- The rows of `C` are the candidate sites, its columns the EFs, and `k` and `C` share one unit of cost. Not checked:
+  an orientation and a unit are not in the numbers.
 
 # Returns
 - `(y, TC, W)`: indices of the open NF sites, **sorted**; total cost
@@ -225,7 +314,7 @@ y, TC, W = ufldrop(k, C)
 ```
 
 `p = 4` stops at four open sites on the same data, at a higher cost than the unconstrained
-DROP reaches (Matlog's `ufldrop(k, C, [], 4)`):
+DROP reaches:
 
 ```jldoctest
 k = [8, 8, 10, 8, 9, 8]
@@ -245,14 +334,30 @@ y, TC, W = ufldrop(k, C; p = 4)
 
 # References
 - R.L. Francis, L.F. McGinnis, J.A. White, *Facility Layout and Location: An Analytical
-  Approach*, 2nd ed., Ex. 8.8; M.S. Daskin, *Network and Discrete Location*, 1995,
-  Fig. 7.3. Ported from Matlog `ufldrop`.
+  Approach*, 2nd ed., Example 8.8; M.S. Daskin, *Network and Discrete Location*, 1995,
+  Fig. 7.3.
+
+# Extended help
+Ported from Matlog `ufldrop`. The call `ufldrop(k, C; p = 4)` is Matlog's `ufldrop(k, C, [], 4)`.
 """
 function ufldrop(k, C; y = nothing, p::Union{Int, Nothing} = nothing)
+    _ufl_mat(:ufldrop, C)
     n, m = size(C)
     k = _ufl_k(:ufldrop, k, n)
-    y = (y === nothing || isempty(y)) ? collect(1:n) : _ufl_y(:ufldrop, y, n)
+    ystart = (y === nothing || isempty(y)) ? collect(1:n) : _ufl_y(:ufldrop, y, n)
     _ufl_p(:ufldrop, p, n)
+    _ufl_C(:ufldrop, C)
+    _ufl_kopen(:ufldrop, k, ystart)
+    if p !== nothing && !(y === nothing || isempty(y))
+        length(ystart) >= p || error("ufldrop: `y` must have at least `p` sites (got $(length(ystart)) with p = $p).")
+    end
+    return _ufldrop(:ufldrop, k, C, ystart, p)
+end
+
+# The body of `ufldrop`, unchecked: `ufl` and `pmedian` call it on arguments they have checked once. `k` is the resolved
+# length-`n` vector and `y` the vector of open sites, which the body shrinks; `fn` names the caller in the one refusal
+# it makes.
+function _ufldrop(fn, k, C, y, p)
     TCᵒ = _ufl_cost(k, C, y)
     while length(y) > 1
         c1, c2, idx = _best2(C[y, :])          # dropping site a costs only the EFs it serves
@@ -265,6 +370,7 @@ function ufldrop(k, C; y = nothing, p::Union{Int, Nothing} = nothing)
             end
         end
         if (p === nothing && TC < TCᵒ) || (p isa Int && length(y) > p)
+            a == 0 && error("$fn: no open site can be closed at a finite cost, so DROP cannot reach `p` sites.")
             TCᵒ = TC
             deleteat!(y, a)
         else
@@ -286,9 +392,8 @@ closed one lowers the total cost. The swap preserves the number of open NFs, so 
 cardinality.
 
 With only one open site the procedure makes no swap and returns `y` as given, even where
-another single site costs less. This is Matlog's rule (`uflxchg.m` starts its loop only when
-`length(y) > 1`), so the local-optimality promise above holds for two or more open sites.
-Use [`ufladd`](@ref) or [`pmedian`](@ref) to choose a single site.
+another single site costs less, so the local-optimality promise above holds for two or more
+open sites. Use [`ufladd`](@ref) or [`pmedian`](@ref) to choose a single site.
 
 # Arguments
 - `k`: Fixed cost. Scalar (same cost at every NF site) or length-`n` vector (see [`ufladd`](@ref)).
@@ -296,7 +401,23 @@ Use [`ufladd`](@ref) or [`pmedian`](@ref) to choose a single site.
   (EFs); `C[i,j]` = cost of serving EF `j` from an NF at site `i`.
 - `y`: indices of the starting open NF sites (required — exchange improves *this* set), any
   vector of integers: a range such as `2:3`, or `Int32` indices, as [`ufladd`](@ref) and
-  [`ufldrop`](@ref) take theirs (v0.3.1, A8). The caller's vector is never changed.
+  [`ufldrop`](@ref) take theirs. The caller's vector is never changed.
+
+# Assumes
+- `k` is a scalar or has one entry per row of `C`. Refused with an error otherwise.
+- Every fixed cost is non-negative. Refused with an error otherwise (a negative cost or `NaN`).
+- A fixed cost of `Inf` means the site may not be opened, so no site of `y` has one. Refused with an error
+  otherwise. A closed site with one is never swapped in.
+- `C` is a matrix with one row per candidate site and at least one column per EF. Refused with an error otherwise.
+- `C` holds no `NaN` and no negative cost. Refused with an error otherwise.
+- An `Inf` in `C` means EF `j` may not be served from site `i`. Not checked: a stated meaning. A swap that leaves an
+  EF with no allowed site costs `Inf` and is not made.
+- A starting `y` that leaves some EF with no allowed site is improved by a swap that reaches it. Reported: if none
+  does, `y` comes back as it stands, with a cost of `Inf`.
+- `y` holds at least one site, each between 1 and `n`, and repeats none. Refused with an error otherwise.
+- With one open site, no swap is made and `y` is returned as given. Not checked: a stated meaning.
+- The rows of `C` are the candidate sites, its columns the EFs, and `k` and `C` share one unit of cost. Not checked:
+  an orientation and a unit are not in the numbers.
 
 # Returns
 - `(y, TC, W)`: indices of the improved open NF sites, **sorted**; total cost
@@ -347,13 +468,28 @@ y, TC, W = uflxchg(k, C, 1:2)
 
 # References
 - R.L. Francis, L.F. McGinnis, J.A. White, *Facility Layout and Location: An Analytical
-  Approach*, 2nd ed., Ex. 8.8; M.S. Daskin, *Network and Discrete Location*, 1995,
-  Fig. 7.5. Ported from Matlog `uflxchg`.
+  Approach*, 2nd ed., Example 8.8; M.S. Daskin, *Network and Discrete Location*, 1995,
+  Fig. 7.5.
+
+# Extended help
+Ported from Matlog `uflxchg`. The rule for one open site is Matlog's: `uflxchg.m` starts its loop only when
+`length(y) > 1`.
 """
 function uflxchg(k, C, y::AbstractVector{<:Integer})
+    _ufl_mat(:uflxchg, C)
     n, m = size(C)
     k = _ufl_k(:uflxchg, k, n)
     y = _ufl_y(:uflxchg, y, n)                 # a copy: the caller's `y` is never changed
+    isempty(y) && error("uflxchg: `y` must contain at least one site.")
+    _ufl_C(:uflxchg, C, false)
+    _ufl_kopen(:uflxchg, k, y)
+    return _uflxchg(k, C, y)
+end
+
+# The body of `uflxchg`, unchecked: `ufl` and `pmedian` call it on arguments they have checked once. `k` is the resolved
+# length-`n` vector and `y` the vector of open sites, which the body changes in place.
+function _uflxchg(k, C, y)
+    n, m = size(C)
     TCᵒ = _ufl_cost(k, C, y)
     while length(y) > 1                        # Matlog's guard (N24): no swap with a single open site
         c1, c2, idx = _best2(C[y, :])          # cost of the EFs an open site serves once it is closed
@@ -397,6 +533,22 @@ the per-step `Add`/`Xchg`/`Drop` cost trace, the one trace format of the locatio
   existing facilities (EFs); `C[i,j]` = cost of serving EF `j` from an NF at site `i`.
 - `verbose`: print the per-step cost trace (default: `true`).
 
+# Assumes
+- `k` is a scalar or has one entry per row of `C`. Refused with an error otherwise.
+- Every fixed cost is non-negative. Refused with an error otherwise (a negative cost or `NaN`).
+- A fixed cost of `Inf` means the site may not be opened. Not checked: a stated meaning. ADD and EXCHANGE never open
+  such a site, so DROP never closes one.
+- `C` is a matrix, one row per candidate site and one column per EF, with at least one of each. Refused with an
+  error otherwise.
+- `C` holds no `NaN` and no negative cost. Refused with an error otherwise.
+- An `Inf` in `C` means EF `j` may not be served from site `i`. Not checked: a stated meaning, as in [`ufladd`](@ref),
+  [`uflxchg`](@ref) and [`ufldrop`](@ref).
+- Some one site serves every EF at a finite cost, since ADD's first site must. Refused with an error otherwise (where
+  the first site is sought).
+- `verbose` is a `Bool`. Refused with a `TypeError` otherwise.
+- The rows of `C` are the candidate sites, its columns the EFs, and `k` and `C` share one unit of cost. Not checked:
+  an orientation and a unit are not in the numbers.
+
 # Returns
 - `(y, TC, W)`: indices of the best open NF sites found, sorted; total cost
   `TC = sum(k[y]) + sum(C[allocated])`; and the `n`×`m` sparse allocation matrix `W`,
@@ -428,22 +580,26 @@ y, TC, W = ufl(k, C)
 
 # References
 - R.L. Francis, L.F. McGinnis, J.A. White, *Facility Layout and Location: An Analytical
-  Approach*, 2nd ed., Ex. 8.8; M.S. Daskin, *Network and Discrete Location*, 1995.
-  Ported from Matlog `ufl`.
+  Approach*, 2nd ed., Example 8.8; M.S. Daskin, *Network and Discrete Location*, 1995.
+
+# Extended help
+Ported from Matlog `ufl`.
 """
-function ufl(k, C; verbose = true)
+function ufl(k, C; verbose::Bool = true)
+    _ufl_mat(:ufl, C)
     k = _ufl_k(:ufl, k, size(C, 1))
-    y′, TC′, _ = ufladd(k, C)
+    _ufl_C(:ufl, C)
+    y′, TC′, _ = _ufladd(:ufl, k, C, Int[], nothing)
     verbose && println("  Add: ", TC′)
     y, TC = y′, TC′
     done = false
     while !done
-        y, TC, _ = uflxchg(k, C, y′)
+        y, TC, _ = _uflxchg(k, C, copy(y′))
         verbose && println(" Xchg: ", TC)
         if y != y′                       # the sites come back sorted, so `!=` compares the sets
-            y′, TC′, _ = ufladd(k, C; y)
+            y′, TC′, _ = _ufladd(:ufl, k, C, copy(y), nothing)
             verbose && println("  Add: ", TC′)
-            y′′, TC′′, _ = ufldrop(k, C; y)
+            y′′, TC′′, _ = _ufldrop(:ufl, k, C, copy(y), nothing)
             verbose && println(" Drop: ", TC′′)
             if TC′′ < TC′
                 y′, TC′ = y′′, TC′′
@@ -464,18 +620,33 @@ end
 p-median facility location: open exactly `p` new facilities (NFs; no fixed costs) to minimize
 total assignment cost. Constructs a set of `p` sites with [`ufladd`](@ref) (`k = 0`), then
 improves it with [`uflxchg`](@ref). With `construct = :both` it also constructs from
-[`ufldrop`](@ref) and improves that, and keeps the cheaper of the two (Matlog's `pmedian`).
+[`ufldrop`](@ref) and improves that, and keeps the cheaper of the two.
 
 # Arguments
 - `p`: number of NFs to open, between 1 and `n`.
 - `C`: `n`×`m` variable-cost matrix over `n` candidate NF sites and `m` existing facilities
   (EFs); `C[i,j]` = cost of serving EF `j` from an NF at site `i`.
-- `verbose`: print the per-step cost trace, in the format of [`ufl`](@ref) (default: `true`,
-  as at v0.2.8).
+- `verbose`: print the per-step cost trace, in the format of [`ufl`](@ref) (default: `true`).
 - `construct`: `:add` (default) improves ADD's `p` sites. With many candidate sites and few
   facilities (n ≫ p) DROP starts from all `n` sites and is the slow direction, so the default
   uses ADD alone. `:both` runs ADD → EXCHANGE and DROP → EXCHANGE and keeps the better; it can
   only improve the answer, and matters when `n` is close to `p`.
+
+# Assumes
+- `p` is an integer between 1 and `n`. Refused with an error otherwise.
+- `construct` is `:add` or `:both`. Refused with an error otherwise.
+- `C` is a matrix, one row per candidate site and one column per EF, with at least one column. Refused with an
+  error otherwise.
+- `C` holds no `NaN` and no negative cost. Refused with an error otherwise.
+- An `Inf` in `C` means EF `j` may not be served from site `i`. Not checked: a stated meaning, as in
+  [`ufladd`](@ref), [`uflxchg`](@ref) and [`ufldrop`](@ref).
+- Some one site serves every EF at a finite cost, since ADD's first site must. Refused with an error otherwise
+  (where the first site is sought).
+- With `construct = :both`, DROP can close a site at a finite cost until `p` remain. Refused with an error otherwise
+  (where the closing is sought).
+- `verbose` is a `Bool`. Refused with a `TypeError` otherwise.
+- The rows of `C` are the candidate sites and its columns the EFs. Not checked: an orientation is not in the
+  numbers.
 
 # Returns
 - `(y, TC, W)`: indices of the `p` open NF sites, **sorted**; total cost `TC = sum(C[allocated])`
@@ -504,7 +675,7 @@ y, TC, W = pmedian(2, C)
 ```
 
 `construct = :both` adds the DROP construction. On this 5×6 integer cost matrix (drawn once with
-`Random.Xoshiro(2026)`, the instance of `test/test_loctools.jl`, in which ADD and DROP reach
+`Random.Xoshiro(2026)`, an instance in which ADD and DROP reach
 different local optima) ADD → EXCHANGE stops at 28 and DROP → EXCHANGE at 25, which is kept:
 
 ```jldoctest
@@ -527,21 +698,28 @@ y, TC, W = pmedian(3, C; construct = :both)
 
 # References
 - R.L. Francis, L.F. McGinnis, J.A. White, *Facility Layout and Location: An Analytical
-  Approach*, 2nd ed., Ex. 8.8 (cost matrix). Ported from Matlog `pmedian`, which prints
-  `Add`, `Xchg`, `Drop`, `Xchg` and keeps the better of the two constructions.
+  Approach*, 2nd ed., Example 8.8 (cost matrix).
+
+# Extended help
+Ported from Matlog `pmedian`, which prints `Add`, `Xchg`, `Drop`, `Xchg` and keeps the better of the two
+constructions.
 """
-function pmedian(p, C; verbose = true, construct::Symbol = :add)
+function pmedian(p, C; verbose::Bool = true, construct::Symbol = :add)
+    _ufl_mat(:pmedian, C)
     n = size(C, 1)
     1 <= p <= n || error("p must be between 1 and $n")
     construct in (:add, :both) || error("pmedian: `construct` must be :add or :both (got $(repr(construct))).")
-    y, TC, _ = ufladd(0, C; p = p)
+    p isa Int || error("pmedian: `p` must be an integer between 1 and $n (got $p).")
+    _ufl_C(:pmedian, C, false)
+    k = fill(0, n)                             # no fixed costs
+    y, TC, _ = _ufladd(:pmedian, k, C, Int[], p)
     verbose && println("  Add: ", TC)
-    y, TC, W = uflxchg(0, C, y)
+    y, TC, W = _uflxchg(k, C, y)
     verbose && println(" Xchg: ", TC)
     if construct === :both
-        y2, TC2, _ = ufldrop(0, C; p = p)
+        y2, TC2, _ = _ufldrop(:pmedian, k, C, collect(1:n), p)
         verbose && println(" Drop: ", TC2)
-        y2, TC2, W2 = uflxchg(0, C, y2)
+        y2, TC2, W2 = _uflxchg(k, C, y2)
         verbose && println(" Xchg: ", TC2)
         if TC2 < TC
             y, TC, W = y2, TC2, W2
@@ -553,13 +731,19 @@ end
 # =============================================================================
 # Bin packing (E3): Lecture 2.7's model. It needs JuMP and HiGHS, so it is declared here with its docstring and its
 # method is the optimization extension's (LogjamJuMPExt). `public`, not exported (D10).
+# Source: Lecture 2.7 Sec. 4's implementation rung (`2-loc-7.qmd`, its Ex. 8 and Code blocks 28 and 29), repeated by
+# Lecture 5.3 (Code block 48) to find the fewest trucks for its routes; this is that definition, the lecture's body in
+# its order. The lecture's `public` reasoning (D10): the body is the lecture's lesson, so a lecture's own `binpack`,
+# defined after `using Logjam`, does not collide with it. The default `tlim` of 60 is the lecture's, measured to cover
+# two hundred objects several times over; the docstring's example is the lecture's Ex. 8, drawn there with
+# `Random.seed!(1244)` and written out here.
 # =============================================================================
 
 """
     Logjam.binpack(v, V; tlim = 60.0, gap = 1e-4) -> (bins, used, status, gap, secs)
 
-The fewest bins of capacity `V` that hold objects of sizes `v`, by Lecture 2.7's bin packing model
-(`@mdl-binpack`): a binary `y[i]`, one if bin `i` is used, and `x[i, j]`, one if object `j` is in bin `i`, with one
+The fewest bins of capacity `V` that hold objects of sizes `v`, by a bin packing model:
+a binary `y[i]`, one if bin `i` is used, and `x[i, j]`, one if object `j` is in bin `i`, with one
 potential bin for each object; minimize the bins used, ``\\sum_i y_i``, subject to (a) capacity,
 ``V y_i \\ge \\sum_j v_j x_{ij}``, the objects in a bin within its capacity, and (b) assignment,
 ``\\sum_i x_{ij} = 1``, every object in exactly one bin. HiGHS solves it silently.
@@ -569,16 +753,30 @@ them, it is a `MethodError` that says what to load.
 
 # Arguments
 - `v`: the size of each object, in the bin's own unit.
-- `V`: the capacity of one bin. No object may be larger (the model's assumption (b)); one that is is an
-  `ArgumentError`.
+- `V`: the capacity of one bin. No object may be larger; one that is is an `ArgumentError`.
 - `tlim`: the seconds after which HiGHS gives up and returns the best packing it has found (`set_time_limit_sec`).
-  The model has ``m^2 + m`` binaries for `m` objects, and the default of 60 is Lecture 2.7's, measured to cover two
-  hundred objects several times over.
+  The model has ``m^2 + m`` binaries for `m` objects, and the default of 60 seconds covers two hundred objects
+  several times over.
 - `gap`: the relative gap at which HiGHS stops (`mip_rel_gap`). The objective counts bins, so a gap below one bin's
-  share of the count changes nothing, and above it the saving comes in whole bins (Lecture 2.7).
+  share of the count changes nothing, and above it the saving comes in whole bins.
+
+# Assumes
+- `v` is a vector of reals with at least one object, and `V` a real. Refused with an error otherwise (a `MethodError`
+  for a type, an `ArgumentError` for no object).
+- Every size in `v` is finite and non-negative. Refused with an `ArgumentError` otherwise.
+- An object of size zero fits any bin. Not checked: a stated meaning.
+- `V` is positive and finite. Refused with an `ArgumentError` otherwise.
+- No object is larger than `V`. Refused with an `ArgumentError` otherwise.
+- `tlim` is a positive number of seconds, `Inf` meaning no limit. Refused with an `ArgumentError` otherwise (zero,
+  negative or `NaN`).
+- `gap` is non-negative, `Inf` meaning HiGHS stops at the first packing it finds. Refused with an `ArgumentError`
+  otherwise (negative or `NaN`).
+- HiGHS finds a packing within `tlim`. Not checked: it is not known before the solve, and a run that finds none
+  throws JuMP's error. A search stopped by `tlim` returns its best packing, with `status` `TIME_LIMIT` and its `gap`.
+- `v` and `V` share one unit. Not checked: a unit is not in the numbers.
 
 # Returns
-A `NamedTuple` `(; bins, used, status, gap, secs)`, Lecture 2.7's:
+A `NamedTuple` `(; bins, used, status, gap, secs)`:
 - `bins`: for each bin used, in the order of the bins, the objects in it.
 - `used`: the number of bins used, the objective value as an `Int`.
 - `status`: `termination_status`: `OPTIMAL` when the search ended within `gap`, `TIME_LIMIT` when `tlim` ran out first.
@@ -586,8 +784,7 @@ A `NamedTuple` `(; bins, used, status, gap, secs)`, Lecture 2.7's:
 - `secs`: `solve_time`, HiGHS's seconds.
 
 # Example
-Lecture 2.7's Ex. 8, twenty objects of whole sizes from 1 to 5 (drawn there with `Random.seed!(1244)`, written out
-here) into bins of capacity 10. The total is 60, so no packing uses fewer than 6 bins, and the model finds 6, each
+Twenty objects of whole sizes from 1 to 5, into bins of capacity 10. The total is 60, so no packing uses fewer than 6 bins, and the model finds 6, each
 exactly full. (Shown, not run when the manual is built: the manual's environment does not load JuMP and HiGHS.)
 
 ```julia-repl
@@ -611,10 +808,7 @@ julia> [sum(vB[b]) for b in packed.bins]          # the volume in each bin
 ```
 
 # Notes
-- Source: Lecture 2.7 Sec. 4's implementation rung (`2-loc-7.qmd`, its Ex. 8 and Code blocks 28 and 29), repeated
-  by Lecture 5.3 (Code block 48) to find the fewest trucks for its routes; this is that definition, the lecture's
-  body in its order (E3). **Declared `public`, not exported** (D10): the body is the lecture's lesson, so a
-  lecture's own `binpack`, defined after `using Logjam`, does not collide with it.
+- Public, not exported: call it `Logjam.binpack`, so a script's own `binpack` does not collide with it.
 - Which objects share a bin is the solution HiGHS returns, so it can differ between HiGHS versions; the number of
   bins of a search that ends `OPTIMAL` at the default `gap` cannot.
 """
@@ -722,22 +916,21 @@ end
 Alternating location–allocation: locate `n` new facilities (NFs) to serve `m` weighted
 existing facilities (EFs).
 
-Three more call forms (A7), each the first form on other arguments:
-- `ala(X0, alloc, P)`: a caller's allocate function in the place of `w`, as Matlog's
-  `ala(X0, alloc_h, P, p)`; it is `ala(X0, w, P; alloc)`, whose `w` the default allocate alone
-  reads.
+Three more call forms, each the first form on other arguments:
+- `ala(X0, alloc, P)`: a caller's allocate function in the place of `w`; it is
+  `ala(X0, w, P; alloc)`, whose `w` the default allocate alone reads.
 - `ala(n, w, P)`: `n` NFs from a random start, `ala(randX(P, n; rng), w, P; rng)`, so the
   generator (or, with none, the global stream) draws the start and then the restarts and the
-  repair, exactly as the course's `ala(randX(P, n), w, P)` does after the same seed.
+  repair, exactly as `ala(randX(P, n), w, P)` does after the same seed.
 - `ala(x, w, P)`: one NF from the point `x`, a vector, as `ala(reshape(x, 1, :), w, P)`; a
-  vector is one point here, as in [`dists`](@ref) (S15).
+  vector is one point here, as in [`dists`](@ref).
 `ala(n, alloc, P)` and `ala(x, alloc, P)` combine them.
 
 Starting from `n` NF locations `X0`, alternate two steps until the total cost `TC` stops
 decreasing: **allocate** each EF to its nearest NF, then **locate** each NF at the continuous
 minisum of its allocated EFs. An NF that no EF is nearest to (an orphan) is moved to a random
-EF and the EFs are re-allocated, so every NF returned serves some EF (Matlog's `default_alloc`).
-The returned `TC` and `W` are always those of the returned `X`.
+EF and the EFs are re-allocated, so every NF returned serves some EF. The returned `TC` and `W`
+are always those of the returned `X`.
 
 # Formulation
 Given EFs ``P = \\{P_j\\}_{j=1}^m``, weights ``w_j \\ge 0``, and ``n`` NFs, choose NF
@@ -766,8 +959,8 @@ is used. The distance ``d`` defaults to the great-circle distance ``d_{gc}`` (`d
 - `P`: m×2 matrix of EF locations (LON, LAT).
 - `dist`: distance metric — `:mi` (default), `:km`, `:rad` (great-circle), or `1`/`2`/`Inf`
   (rectilinear/Euclidean/Chebyshev), or any real `p ≥ 1` (the lₚ metric, as [`dists`](@ref)
-  computes it; v0.3.1, A5): what `dists` accepts.
-- `unit`: a synonym for `dist` when it is a great-circle unit, as in `dists` (S15); passing both
+  computes it): what `dists` accepts.
+- `unit`: a synonym for `dist` when it is a great-circle unit, as in `dists`; passing both
   is an error.
 - `alloc`: allocate handle `X -> (W, TC)` overriding the default nearest-NF allocation
   (e.g. for forced/constrained partitions).
@@ -776,15 +969,44 @@ is used. The distance ``d`` defaults to the great-circle distance ``d_{gc}`` (`d
   `randX(P, n)` starts. The best (minimum-`TC`) result is returned.
 - `verbose`: print the cost trace (default: `true`); see below.
 - `rng`: a random-number generator (any `AbstractRNG`) for the restarts and the orphan
-  repair, as in `rng = Xoshiro(1)`. The default, `nothing`, draws from the global stream
-  exactly as v0.2.8 did, so `Random.seed!(s)` before the call reproduces the same run; a
+  repair, as in `rng = Xoshiro(1)`. The default, `nothing`, draws from the global stream,
+  so `Random.seed!(s)` before the call reproduces the same run; a
   generator passed here leaves the global stream untouched. The keyword is typed
-  `Union{Nothing,AbstractRNG}`, so any other value is a `TypeError` at the call (LOC8).
+  `Union{Nothing,AbstractRNG}`, so any other value is a `TypeError` at the call.
 
-A caller's own handle is never second-guessed. The orphan repair belongs to the default
-allocate step, so it is skipped when `alloc` is given (a forced partition may leave an NF
-empty on purpose) and when `locate` is given (a locate handle may hold an NF fixed, as in HW 1's
-fixed facility, and the repair would otherwise move it).
+A caller's own handle is never second-guessed beyond the shape of what it returns. The orphan
+repair belongs to the default allocate step, so it is skipped when `alloc` is given (a forced
+partition may leave an NF empty on purpose) and when `locate` is given (a locate handle may hold
+an NF fixed, as for a facility held where it is, and the repair would otherwise move it).
+
+# Assumes
+- `X0` has at least one row (an NF), and `X0` and `P` have the same number of columns. In `ala(n, ...)`, `n` is at
+  least 1. Refused with an error otherwise.
+- There are no more NFs than EFs (`n ≤ m`). Refused with an error otherwise.
+- `X0` and `P` are finite. Refused with an error otherwise.
+- `w` has one entry per row of `P`. Refused with an error otherwise.
+- With the default allocate step, every weight is finite and non-negative and the weights have a positive sum.
+  Refused with an error otherwise. A caller's `alloc` reads none of them, so none is checked then.
+- With the repair on (the default `alloc` and `locate`), `P` has at least `n` distinct locations among the EFs of
+  positive weight. Not checked, and reported: with fewer, an NF is moved onto a location another NF holds, or onto an
+  EF of zero weight, and draws nothing, so after 1,000 relocations a warning says an NF is left unused and the
+  answer is returned with that NF where it stands.
+- `dist` is `:mi`, `:km` or `:rad`, or a real `p` of at least 1 (`Inf` included), and `dist` and `unit` are not
+  both given. Refused with an error where a default step reads it; a caller's `alloc` and `locate` both given read
+  no metric, so none is checked then.
+- With a great-circle `dist`, `X0` and `P` have two columns, longitude then latitude, in degrees, and every latitude
+  is between -90 and 90. Refused with an error otherwise where a default step reads the metric. A longitude wraps,
+  so any is accepted. The order and the unit are not checked: they are not in the numbers.
+- `nruns` is at least 1. Refused with an error otherwise. `rng` is `nothing` or an `AbstractRNG` and `verbose` a
+  `Bool`. Refused with a `TypeError` otherwise.
+- A caller's `alloc` returns `(W, TC)` with `W` of size `n` by `m`, and a caller's `locate` returns an `n` by `d`
+  matrix. Refused with an error otherwise, each time the handle returns, on shape only.
+- A caller's `alloc` returns the cost of its own `W` at `X`, and a caller's `locate` does not raise it. Not checked: a
+  handle's arithmetic is its own, and an inconsistent one ends the descent early or late.
+- Some run's allocate cost is finite. Reported: if every run's is `Inf` (possible with a caller's `alloc`), `X` and
+  `W` are `nothing` and `TC` is `Inf`.
+- The locate step finds each NF's minisum location. Not checked: an lₚ objective with `p ≥ 1` is convex, so a local
+  minimum is global within the optimizer's tolerance, but a great-circle objective need not be.
 
 # Trace
 With `verbose = true`, every allocate and every locate step prints the total cost after the
@@ -798,7 +1020,7 @@ omitted, since only that handle can cost an allocation.
   where `W[i,j]` is the weight NF `i` serves from EF `j`.
 
 # Example
-Two NFs on the I-40 mile markers of Lecture 2.3's first location–allocation example, 1-D
+Two NFs on seven I-40 mile markers, 1-D
 rectilinear distance (`dist = 1`), from the starts 0 and 200. Each allocate and each locate step
 prints its cost; the NFs settle on the markers 190 and 295, at a total cost of 1,340.
 
@@ -825,8 +1047,8 @@ Locate: 1340.0
 The other call forms on the same corridor. A caller's allocation in the place of `w`, here a
 contract that has the first five towns served by NF 1 and the last two by NF 2 (`W` carries the
 weights, and only the locate step moves the NFs), costs more than the 1,340 above; one NF from
-the point 200; and two NFs from a random start, which is the course's `randX` idiom drawn from
-the same generator:
+the point 200; and two NFs from a random start, which is the same as from a `randX` start drawn
+from the same generator:
 
 ```jldoctest
 using Random, SparseArrays
@@ -835,11 +1057,11 @@ w = collect(1:7)
 Wc = sparse([1, 1, 1, 1, 1, 2, 2], 1:7, float(w), 2, 7)
 contract(X) = (Wc, sum(Wc .* dists(X, P, 1)))
 X, TC, W = ala([0.0; 200.0;;], contract, P; dist = 1, verbose = false)
-x1, TC1, _ = ala([200.0], float(w), float(P); dist = 1, verbose = false)
+x1, tc1, _ = ala([200.0], float(w), float(P); dist = 1, verbose = false)
 r1, r2 = Xoshiro(1), Xoshiro(1)
 a = ala(2, float(w), float(P); dist = 1, rng = r1, verbose = false)
 b = ala(randX(P, 2; rng = r2), float(w), float(P); dist = 1, rng = r2, verbose = false)
-(round.(vec(X)), round(TC), round.(vec(x1)), round(TC1), a == b)
+(round.(vec(X)), round(TC), round.(vec(x1)), round(tc1), a == b)
 
 # output
 
@@ -866,30 +1088,56 @@ round(TC; digits=1)                 # => 39093.4
 ```
 
 # References
-- M.G. Kay, *Facility Location* (course notes), NC State University, Lecture 2.3 (the I-40
-  example); Matlog `ala` and `default_alloc`.
+- M.G. Kay, *Facility Location* (course notes), NC State University.
+
+# Extended help
+Matlog `ala` and `default_alloc`. The form `ala(X0, alloc, P)` is Matlog's `ala(X0, alloc_h, P, p)`, and the
+default allocate step with its orphan repair is Matlog's `default_alloc`.
 """
 function ala(X0, w, P; dist=nothing, unit=nothing, alloc=nothing, locate=nothing, nruns::Int=1,
              verbose::Bool=true, rng::Union{Nothing,AbstractRNG}=nothing)
-    return _ala(X0, w, P, dist, unit, alloc, locate, nruns, verbose, rng)
+    return _ala_call(X0, w, P, dist, unit, alloc, locate, nruns, verbose, rng)
 end
 
-# A7 (v0.3.1): a caller's allocate in the place of `w` (Matlog's `ala(X0, alloc_h, P, p)`), a random start of
+# A caller's allocate in the place of `w` (Matlog's `ala(X0, alloc_h, P, p)`), a random start of
 # `n` NFs, and one NF from a point; and the two combinations, which also keep the forms unambiguous.
 function ala(X0, alloc::Function, P; dist=nothing, unit=nothing, locate=nothing, nruns::Int=1,
              verbose::Bool=true, rng::Union{Nothing,AbstractRNG}=nothing)
-    return _ala(X0, nothing, P, dist, unit, alloc, locate, nruns, verbose, rng)
+    return _ala_call(X0, nothing, P, dist, unit, alloc, locate, nruns, verbose, rng)
 end
 
-ala(n::Integer, w, P; rng::Union{Nothing,AbstractRNG}=nothing, kwargs...) =
-    ala(randX(P, Int(n); rng), w, P; rng, kwargs...)
-ala(n::Integer, alloc::Function, P; rng::Union{Nothing,AbstractRNG}=nothing, kwargs...) =
-    ala(randX(P, Int(n); rng), alloc, P; rng, kwargs...)
-ala(x::AbstractVector, w, P; kwargs...) = ala(reshape(x, 1, :), w, P; kwargs...)
-ala(x::AbstractVector, alloc::Function, P; kwargs...) = ala(reshape(x, 1, :), alloc, P; kwargs...)
+# Each form checks its own arguments once and calls the unchecked body: the forms that draw or reshape the start do not
+# go through the public method of the first form, which would check them again.
+function ala(n::Integer, w, P; dist=nothing, unit=nothing, alloc=nothing, locate=nothing, nruns::Int=1,
+             verbose::Bool=true, rng::Union{Nothing,AbstractRNG}=nothing)
+    return _ala_call(_ala_start(n, P, rng), w, P, dist, unit, alloc, locate, nruns, verbose, rng, true)
+end
+function ala(n::Integer, alloc::Function, P; dist=nothing, unit=nothing, locate=nothing, nruns::Int=1,
+             verbose::Bool=true, rng::Union{Nothing,AbstractRNG}=nothing)
+    return _ala_call(_ala_start(n, P, rng), nothing, P, dist, unit, alloc, locate, nruns, verbose, rng, true)
+end
+function ala(x::AbstractVector, w, P; dist=nothing, unit=nothing, alloc=nothing, locate=nothing, nruns::Int=1,
+             verbose::Bool=true, rng::Union{Nothing,AbstractRNG}=nothing)
+    return _ala_call(reshape(x, 1, :), w, P, dist, unit, alloc, locate, nruns, verbose, rng)
+end
+function ala(x::AbstractVector, alloc::Function, P; dist=nothing, unit=nothing, locate=nothing, nruns::Int=1,
+             verbose::Bool=true, rng::Union{Nothing,AbstractRNG}=nothing)
+    return _ala_call(reshape(x, 1, :), nothing, P, dist, unit, alloc, locate, nruns, verbose, rng)
+end
 
-# The body of every form; `w` is `nothing` when the allocate step is the caller's.
-function _ala(X0, w, P, dist, unit, alloc, locate, nruns, verbose, rng)
+# The random start of `ala(n, ...)`, from the box of `P`: what `randX` checks of `n` and of `P`, checked here in `ala`'s
+# name, since the box's corners are what `P`'s entries must be finite for. The start is drawn by `randX`'s unchecked body.
+function _ala_start(n, P, rng)
+    n >= 1 || error("ala: `n` must be at least 1.")
+    P isa AbstractMatrix && size(P, 1) >= 1 || error("ala: `P` must be a matrix with at least one row (an EF).")
+    all(isfinite, P) || error("ala: `P` must be finite.")
+    return _randX(P, Int(n), rng)
+end
+
+# The checks of one call of `ala`, in v0.3.2's order and words, then the new ones. Returns the metric and, with the
+# default locate step, its kernel. `w` is `nothing` when the allocate step is the caller's; `pchecked` is true where
+# `P` has been checked finite already.
+function _ala_check(X0, w, P, dist, unit, alloc, locate, nruns, pchecked)
     size(X0, 2) == size(P, 2) || error("ala: X0 and P must have the same number of columns.")
     w === nothing || length(w) == size(P, 1) || error("ala: length(w) must equal the number of rows in P.")
     n = size(X0, 1)
@@ -897,27 +1145,67 @@ function _ala(X0, w, P, dist, unit, alloc, locate, nruns, verbose, rng)
     nruns >= 1 || error("ala: nruns must be ≥ 1.")
     # the metric as `dists` reads it (A5): `dist` or its synonym `unit`, the great circle in miles by default
     metric = dist === nothing && unit === nothing ? :mi : _metric(dist, unit; fn = :ala, pname = :dist)
+    kernel = nothing
+    if locate === nothing
+        kernel = _alakernel(metric)                 # resolved and checked once per call
+        kernel isa _GC && size(P, 2) != 2 && error("Inputs must have length 2.")
+    end
 
+    n >= 1 || error("ala: `X0` must have at least one row (an NF).")
+    all(isfinite, X0) || error("ala: `X0` must be finite.")
+    pchecked || all(isfinite, P) || error("ala: `P` must be finite.")   # `ala(n, ...)` checked it before drawing its start
+    if alloc === nothing && w !== nothing           # the default allocate reads the weights
+        all(isfinite, w) || error("ala: `w` must be finite.")
+        all(>=(0), w) || error("ala: `w` must be non-negative.")
+        sum(w) > 0 || error("ala: `w` must have a positive sum.")
+    end
+    if (alloc === nothing || locate === nothing) && metric isa Symbol && metric in (:mi, :km, :rad) &&
+       size(X0, 2) == 2 && size(P, 2) == 2          # a default step reads the great-circle metric
+        inlat(x) = -90 <= x <= 90
+        all(inlat, @view X0[:, 2]) && all(inlat, @view P[:, 2]) ||
+            error("ala: latitudes in `X0` and `P` must be between -90 and 90 for a great-circle `dist`.")
+    end
+    return metric, kernel
+end
+
+_ala_call(X0, w, P, dist, unit, alloc, locate, nruns, verbose, rng, pchecked = false) =
+    _ala(X0, w, P, _ala_check(X0, w, P, dist, unit, alloc, locate, nruns, pchecked)..., alloc, locate, nruns, verbose, rng)
+
+# A caller's `alloc` returns `(W, TC)` with `W` the n×m allocation, and a caller's `locate` an n×d matrix: the shape
+# only, at each return, since the handle is otherwise never second-guessed.
+function _ala_chk_alloc(r, n, m)
+    r isa Union{Tuple,NamedTuple,AbstractVector} && length(r) >= 2 && r[1] isa AbstractMatrix && size(r[1]) == (n, m) ||
+        error("ala: `alloc` must return `(W, TC)` with `W` of size $n by $m.")
+    return nothing
+end
+function _ala_chk_locate(X1, n, d)
+    X1 isa AbstractMatrix && size(X1) == (n, d) ||
+        error("ala: `locate` must return an n by d matrix of NF locations (n = $n, d = $d).")
+    return nothing
+end
+
+# The body of every form, unchecked; `w` is `nothing` when the allocate step is the caller's.
+function _ala(X0, w, P, metric, kernel, alloc, locate, nruns, verbose, rng)
+    n, d = size(X0, 1), size(X0, 2)
+    m = size(P, 1)
     if alloc === nothing
         repair = locate === nothing
         alloc_fn = X -> _ala_alloc(X, w, P, metric, rng, repair)
         loc_cost = (W, X) -> sum(W .* dists(X, P, metric))
     else
-        alloc_fn = X -> (r = alloc(X); (r[1], r[2], X))
+        alloc_fn = X -> (r = alloc(X); _ala_chk_alloc(r, n, m); (r[1], r[2], X))
         loc_cost = nothing
     end
     if locate === nothing
-        k = _alakernel(metric)                      # resolved and checked once per call
-        k isa _GC && size(P, 2) != 2 && error("Inputs must have length 2.")
-        locate_fn = (W, X) -> _ala_locate(W, X, k, P)
+        locate_fn = (W, X) -> _ala_locate(W, X, kernel, P)
     else
-        locate_fn = locate
+        locate_fn = (W, X) -> (X1 = locate(W, X); _ala_chk_locate(X1, n, d); X1)
     end
 
     bestX = bestW = nothing
     bestTC = Inf
     for run in 1:nruns
-        Xstart = run == 1 ? Matrix{Float64}(X0) : Matrix{Float64}(randX(P, n; rng))
+        Xstart = run == 1 ? Matrix{Float64}(X0) : Matrix{Float64}(_randX(P, n, rng))
         X, TC, W = _ala_run(Xstart, alloc_fn, locate_fn, loc_cost, verbose)
         verbose && nruns > 1 && println("  ", run, ": TC = ", round(TC; digits=1))
         if TC < bestTC
@@ -943,10 +1231,18 @@ Useful for generating random facility locations for optimization problems.
 - `P`: m×d matrix of m points in d dimensions.
 - `n`: Number of random points to generate (default: 1).
 - `rng`: a random-number generator (any `AbstractRNG`), as in `rng = Xoshiro(1)`. The default,
-  `nothing`, draws from the global stream exactly as v0.2.8 did (`rand(n, d)`, all `n` first
+  `nothing`, draws from the global stream (`rand(n, d)`, all `n` first
   coordinates and then all `n` second ones), so `Random.seed!(s)` before the call reproduces the
-  same points, the draws behind HW 1 Q5 and Lectures 2.3 and 2.4. A generator passed here leaves
-  the global stream untouched. Typed `Union{Nothing,AbstractRNG}`, as `ala`'s is (LOC11).
+  same points. A generator passed here leaves the global stream untouched. Typed
+  `Union{Nothing,AbstractRNG}`, as `ala`'s is.
+
+# Assumes
+- `n` is an integer of at least 1. Refused with an error otherwise.
+- `P` is a matrix with at least one row (a point) and one column. Refused with an error otherwise.
+- `P` is finite. Refused with an error otherwise.
+- A `P` of one point returns that point `n` times. Not checked: a stated meaning. Nothing is drawn, so the stream is
+  not advanced.
+- `rng` is `nothing` or an `AbstractRNG`. Refused with a `TypeError` otherwise.
 
 # Returns
 - n×d matrix of random points, uniformly distributed within min/max of each dimension.
@@ -978,7 +1274,13 @@ true
 function randX(P::AbstractMatrix, n::Int=1; rng::Union{Nothing,AbstractRNG}=nothing)
     n >= 1 || error("n must be positive")
     size(P, 1) >= 1 || error("P must have at least one point")
+    size(P, 2) >= 1 || error("randX: `P` must have at least one column.")
+    all(isfinite, P) || error("randX: `P` must be finite.")
+    return _randX(P, n, rng)
+end
 
+# The body of `randX`, unchecked: `ala` calls it for its random starts, on a `P` it has checked once.
+function _randX(P, n, rng)
     if size(P, 1) == 1
         return repeat(P, n)
     else
@@ -995,7 +1297,7 @@ end
 Weighted geographic centroid of points `(LON, LAT)` with weights `w`, corrected for
 longitude convergence toward the poles by a `cos(lat)` factor. The points may also be given
 as the n×2 matrix `P` the distance and location functions take, `wcentroid(P, w)` being
-`wcentroid(P[:, 1], P[:, 2], w)` (v0.3.1, A8).
+`wcentroid(P[:, 1], P[:, 2], w)`.
 
 # Formulation
 Given points ``\\{(\\text{lon}_i, \\text{lat}_i)\\}_{i=1}^N`` with weights ``w_i \\ge 0``
@@ -1011,13 +1313,26 @@ and ``\\sum_i w_i > 0``,
 The ``\\cos(\\text{lat})`` weighting corrects for meridian convergence: a degree of
 longitude spans less ground distance at higher latitudes, so higher-latitude points are
 down-weighted in the longitude average. Domain: ``\\sum_i w_i > 0`` and
-``\\text{lat} \\in (-90, 90)`` so ``\\cos(\\text{lat}) > 0``.
+``\\text{lat} \\in [-90, 90]``, with ``\\sum_i w_i \\cos(\\text{lat}_i) > 0``: a point at a pole has
+``\\cos(\\text{lat}) = 0``, so it adds to the latitude mean and nothing to the longitude mean.
 
 # Arguments
 - `LON`: vector of longitudes (degrees).
-- `LAT`: vector of latitudes (degrees, in ``(-90, 90)``).
+- `LAT`: vector of latitudes (degrees, in ``[-90, 90]``).
 - `P`: in place of `LON` and `LAT`, an n×2 matrix of points (LON, LAT).
 - `w`: vector of nonnegative weights with ``\\sum_i w_i > 0``.
+
+# Assumes
+- The weights have a positive sum. Refused with an error otherwise (all weights zero, or a `NaN` weight).
+- Every weight is finite and non-negative. Refused with an error otherwise (an `Inf` or a negative weight).
+- The weights have a positive sum when each is multiplied by the cosine of its latitude, so not every weight is at
+  a pole. Refused with an error otherwise.
+- `LON`, `LAT` and `w` have the same length; in the matrix form, `w` has one entry per row of `P`, which has two
+  columns. Refused with an error otherwise (an `ArgumentError` in the matrix form).
+- `LON` and `LAT` are finite, and every latitude is between -90 and 90. Refused with an error otherwise.
+- Longitudes are averaged as given, so a set that crosses ±180 is given in one continuous range (179 and 181, not 179
+  and -179). Not checked: a stated meaning; 179 and -179 average to 0.
+- `LON` and `LAT` are in degrees, longitude first. Not checked: a unit and an order are not in the numbers.
 
 # Returns
 - `(LON = ..., LAT = ...)`: the weighted centroid as a `NamedTuple`, longitude first
@@ -1037,8 +1352,7 @@ round.((r.LON, r.LAT); digits=4)
 (-79.8886, 35.4459)
 ```
 
-The same centroid from the matrix of points, the form of Lecture 2.2's and 2.6's
-`c0 = wcentroid(P[:, 1], P[:, 2], wTL)`:
+The same centroid from the matrix of points:
 
 ```jldoctest
 P = [-78.64 35.78; -80.84 35.23; -79.79 36.07; -77.94 34.23]
@@ -1065,17 +1379,30 @@ combine(groupby(df, :k), [:LON, :LAT, :POP] => wcentroid => [:LON, :LAT])
 ```
 """
 function wcentroid(LON, LAT, w)
-    sw = sum(w)
-    sw > 0 || error("wcentroid: sum of weights must be positive.")
-    LATbar = sum(w .* LAT) / sw
-    cw = w .* cosd.(LAT)
-    scw = sum(cw)
-    scw > 0 || error("wcentroid: sum of cos(lat)-weights must be positive (check lat range).")
-    LONbar = sum(cw .* LON) / scw
-    return (LON=LONbar, LAT=LATbar)
+    return _wcentroid(error, LON, LAT, w, "`LON`, `LAT` and `w` must have the same length.")
 end
 
 function wcentroid(P::AbstractMatrix, w)
     size(P, 2) == 2 || throw(ArgumentError("wcentroid: P must have two columns, LON and LAT (got $(size(P, 2)))."))
-    return wcentroid(P[:, 1], P[:, 2], w)
+    return _wcentroid(msg -> throw(ArgumentError(msg)), P[:, 1], P[:, 2], w, "`w` must have one entry per row of `P`.")
+end
+
+# The body of both forms: v0.3.2's, with the new checks after the existing ones, so an input the existing checks refused
+# keeps its message. `fail` raises the form's exception for a new check. A `NaN` weight is refused by the sum's check and
+# a `NaN` latitude by the cos-weighted sum's, as before; an out-of-range latitude that still leaves that sum positive
+# is refused after it.
+function _wcentroid(fail, LON, LAT, w, lenmsg)
+    sw = sum(w)
+    sw > 0 || error("wcentroid: sum of weights must be positive.")
+    length(LON) == length(LAT) == length(w) || fail("wcentroid: " * lenmsg)
+    all(isfinite, w) || fail("wcentroid: `w` must be finite.")
+    all(>=(0), w) || fail("wcentroid: `w` must be non-negative.")
+    all(isfinite, LON) && !any(isinf, LAT) || fail("wcentroid: `LON` and `LAT` must be finite.")
+    LATbar = sum(w .* LAT) / sw
+    cw = w .* cosd.(LAT)
+    scw = sum(cw)
+    scw > 0 || error("wcentroid: sum of cos(lat)-weights must be positive (check lat range).")
+    all(x -> -90 <= x <= 90, LAT) || fail("wcentroid: `LAT` must be between -90 and 90.")
+    LONbar = sum(cw .* LON) / scw
+    return (LON=LONbar, LAT=LATbar)
 end

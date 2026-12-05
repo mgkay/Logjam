@@ -590,3 +590,95 @@ println("ext=", Base.get_extension(Logjam, :LogjamJuMPExt) !== nothing)
         end
     end
 end
+
+# ==== v0.3.3 (CR 66): TSP and binpack refuse an input no reading of the argument admits ====
+# Each refusal has a test that the violating input raises an ArgumentError with the check's message, and a test that the
+# nearest valid input at the same boundary is still solved as v0.3.2 solved it. The first set runs in this process, where
+# the extension is loaded; the second runs the same calls in a fresh process, the way a script does.
+
+_c66j_thrown(f) = try f(); nothing catch e e end
+_c66j_refuses(f, text) = (e = _c66j_thrown(f); e isa ArgumentError && occursin(text, e.msg))
+
+@testset "CR 66 (v0.3.3): TSP and binpack, in this process" begin
+    @testset "TSP: arc costs off the diagonal" begin
+        c4 = [0 1 2 3; 1 0 4 5; 2 4 0 6; 3 5 6 0]          # every tour of four nodes costs 14
+        @test Logjam.TSP(c4).TC == 14.0
+        c = float.(c4); c[1, 2] = NaN
+        @test _c66j_refuses(() -> Logjam.TSP(c), "TSP: `c` must not contain NaN off its diagonal.")
+        c = float.(c4); c[1, 3] = -10
+        @test _c66j_refuses(() -> Logjam.TSP(c), "TSP: `c` must be non-negative off its diagonal.")
+        c = float.(c4); c[2, 3] = Inf
+        @test _c66j_refuses(() -> Logjam.TSP(c), "TSP: `c` must be finite off its diagonal; give an arc that is not allowed a large finite cost.")
+        c = float.(c4); c[4, 1] = -Inf
+        @test _c66j_refuses(() -> Logjam.TSP(c), "TSP: `c` must be non-negative off its diagonal.")
+        # the nearest valid inputs: a zero arc, a large finite cost for an arc not allowed, and the diagonal, which is not read
+        c = float.(c4); c[1, 2] = 0.0
+        @test Logjam.TSP(c).TC == 13.0
+        c = float.(c4); c[2, 1] = 1e30; c[1, 2] = 1e30     # the arc between 1 and 2 not allowed, both ways
+        r = Logjam.TSP(c)
+        @test r.TC == 14.0 && r.tour[2] != 2 && r.tour[end - 1] != 2     # a tour that does not use the arcs between 1 and 2
+        for d in (NaN, Inf, -1.0)
+            c = float.(c4); for i in 1:4 c[i, i] = d end
+            @test Logjam.TSP(c).TC == 14.0
+        end
+        # the existing refusals keep their words and their type
+        @test _c66j_refuses(() -> Logjam.TSP([0 1 2; 1 0 3]), "arc costs must be a square matrix")
+        @test _c66j_refuses(() -> Logjam.TSP(zeros(1, 1)), "a tour needs two nodes or more")
+    end
+
+    @testset "binpack: objects, capacity, time limit, gap" begin
+        @test _c66j_refuses(() -> Logjam.binpack(Int[], 10), "binpack: `v` must contain at least one object.")
+        @test _c66j_refuses(() -> Logjam.binpack([3, 7, -5, 9], 10), "binpack: `v` must be non-negative.")
+        @test _c66j_refuses(() -> Logjam.binpack([3.0, Inf], Inf), "binpack: `v` must be finite.")
+        @test _c66j_refuses(() -> Logjam.binpack([0, 0, 0], 0), "binpack: `V` must be positive and finite (got 0).")
+        @test _c66j_refuses(() -> Logjam.binpack([1, 2], Inf), "binpack: `V` must be positive and finite (got Inf).")
+        @test _c66j_refuses(() -> Logjam.binpack([1, 2], 3; tlim = 0), "binpack: `tlim` must be positive (got 0).")
+        @test _c66j_refuses(() -> Logjam.binpack([1, 2], 3; tlim = -1), "binpack: `tlim` must be positive (got -1).")
+        @test _c66j_refuses(() -> Logjam.binpack([1, 2], 3; tlim = NaN), "binpack: `tlim` must be positive (got NaN).")
+        @test _c66j_refuses(() -> Logjam.binpack([1, 2], 3; gap = -1), "binpack: `gap` must be non-negative (got -1).")
+        @test _c66j_refuses(() -> Logjam.binpack([1, 2], 3; gap = NaN), "binpack: `gap` must be non-negative (got NaN).")
+        # the existing refusals keep their words and their type, including a NaN size and a NaN or negative capacity
+        @test _c66j_refuses(() -> Logjam.binpack([3, 12], 10), "an object of size 12 is larger than a bin of 10")
+        @test _c66j_refuses(() -> Logjam.binpack([3, NaN], 10), "larger than a bin of 10")
+        # the nearest valid inputs
+        @test Logjam.binpack([0, 3, 7], 10).used == 1                     # an object of size zero fits any bin
+        @test Logjam.binpack([3, 7, 5], 10).used == 2
+        @test Logjam.binpack([1, 2], 3; tlim = Inf).used == 1             # no time limit
+        @test Logjam.binpack([1, 2], 3; tlim = 0.5).used == 1
+        @test Logjam.binpack([1, 2], 3; gap = 0.0).used == 1
+        @test Logjam.binpack([1, 2], 3; gap = Inf).used == 1              # stop at the first packing found
+    end
+end
+
+const _C66J_PROBE = """
+function probe(name, f)
+    try
+        f()
+        println(name, "|NOERROR|")
+    catch e
+        println(name, "|", typeof(e), "|", e isa Union{ArgumentError,ErrorException} ? e.msg : "")
+    end
+end
+probe("tsp nan", () -> Logjam.TSP([0 1 NaN; 1 0 1; 1 1 0]))
+probe("tsp neg", () -> Logjam.TSP([0 1 -1; 1 0 1; 1 1 0]))
+probe("tsp inf", () -> Logjam.TSP([0 1 Inf; 1 0 1; 1 1 0]))
+probe("tsp diag", () -> Logjam.TSP([NaN 1 1; 1 Inf 1; 1 1 -1]))
+probe("binpack empty", () -> Logjam.binpack(Int[], 10))
+probe("binpack tlim", () -> Logjam.binpack([1, 2], 3; tlim = NaN))
+probe("binpack gap", () -> Logjam.binpack([1, 2], 3; gap = NaN))
+probe("binpack ok", () -> Logjam.binpack([1, 2], 3; tlim = Inf, gap = Inf))
+"""
+
+@testset "CR 66 (v0.3.3) fresh process: TSP and binpack refuse as a script sees it" begin
+    ok, out = _wp2_child("using JuMP, HiGHS, Logjam; " * _C66J_PROBE)
+    got = Dict(split(l, '|')[1] => (split(l, '|')[2], split(l, '|')[3]) for l in split(out, '\n') if count('|', l) == 2)
+    @test ok
+    @test get(got, "tsp nan", ("", "")) == ("ArgumentError", "TSP: `c` must not contain NaN off its diagonal.")
+    @test get(got, "tsp neg", ("", "")) == ("ArgumentError", "TSP: `c` must be non-negative off its diagonal.")
+    @test get(got, "tsp inf", ("", ""))[1] == "ArgumentError" && occursin("must be finite off its diagonal", get(got, "tsp inf", ("", ""))[2])
+    @test get(got, "tsp diag", ("", "x")) == ("NOERROR", "")
+    @test get(got, "binpack empty", ("", "")) == ("ArgumentError", "binpack: `v` must contain at least one object.")
+    @test get(got, "binpack tlim", ("", "")) == ("ArgumentError", "binpack: `tlim` must be positive (got NaN).")
+    @test get(got, "binpack gap", ("", "")) == ("ArgumentError", "binpack: `gap` must be non-negative (got NaN).")
+    @test get(got, "binpack ok", ("", "x")) == ("NOERROR", "")
+end

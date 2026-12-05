@@ -17,9 +17,16 @@ using HiGHS: HiGHS
 # more) new, since with one node the assignment problem is infeasible and with none the loop would not end; and
 # `rounds` is a typed vector of the same `(TC, S)` tuples where the lecture's is `[]`.
 function Logjam.TSP(c::AbstractMatrix)
-    size(c, 1) == size(c, 2) ||        # assumption (a): each pair's cost
+    size(c, 1) == size(c, 2) ||        # a cost for each ordered pair
         throw(ArgumentError("arc costs must be a square matrix"))
     size(c, 1) ≥ 2 || throw(ArgumentError("a tour needs two nodes or more"))
+    for i ∈ axes(c, 1), j ∈ axes(c, 2)  # the diagonal is not read, so it is not checked
+        i == j && continue
+        e = c[i, j]
+        isnan(e) && throw(ArgumentError("TSP: `c` must not contain NaN off its diagonal."))
+        e < 0 && throw(ArgumentError("TSP: `c` must be non-negative off its diagonal."))
+        isinf(e) && throw(ArgumentError("TSP: `c` must be finite off its diagonal; give an arc that is not allowed a large finite cost."))
+    end
     V = 1:size(c, 1)
     model = Model(HiGHS.Optimizer)
     @variable(model, x[i ∈ V, j ∈ V; i ≠ j], Bin)    # no arc i to i
@@ -54,11 +61,17 @@ function Logjam.TSP(c::AbstractMatrix)
 end
 
 # Lecture 2.7's bin packing model (2-loc-7.qmd:2260-2281; 5.3's copy 5-rte-3.qmd:2662-2683), in its order.
-# Changed from the lecture's text: `v` and `V` are typed, and assumption (b), no object larger than a bin, is an
+# Changed from the lecture's text: `v` and `V` are typed, and an object larger than a bin is an
 # `ArgumentError` where the lecture's model would be infeasible and `value` would throw.
 function Logjam.binpack(v::AbstractVector{<:Real}, V::Real; tlim::Real = 60.0, gap::Real = 1e-4)
     isempty(v) || maximum(v) ≤ V ||
         throw(ArgumentError("an object of size $(maximum(v)) is larger than a bin of $V"))
+    isempty(v) && throw(ArgumentError("binpack: `v` must contain at least one object."))
+    all(≥(0), v) || throw(ArgumentError("binpack: `v` must be non-negative."))
+    all(isfinite, v) || throw(ArgumentError("binpack: `v` must be finite."))
+    (V > 0 && isfinite(V)) || throw(ArgumentError("binpack: `V` must be positive and finite (got $V)."))
+    tlim > 0 || throw(ArgumentError("binpack: `tlim` must be positive (got $tlim)."))
+    gap ≥ 0 || throw(ArgumentError("binpack: `gap` must be non-negative (got $gap)."))
     M = 1:length(v)
     bp = Model(HiGHS.Optimizer)
     set_silent(bp)
