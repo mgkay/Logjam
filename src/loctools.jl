@@ -709,7 +709,7 @@ function pmedian(p, C; verbose::Bool = true, construct::Symbol = :add)
     n = size(C, 1)
     1 <= p <= n || error("p must be between 1 and $n")
     construct in (:add, :both) || error("pmedian: `construct` must be :add or :both (got $(repr(construct))).")
-    p isa Int || error("pmedian: `p` must be an integer between 1 and $n (got $p).")
+    p isa Int || error("pmedian: `p` must be an integer between 1 and $n (got $(repr(p))::$(typeof(p))).")
     _ufl_C(:pmedian, C, false)
     k = fill(0, n)                             # no fixed costs
     y, TC, _ = _ufladd(:pmedian, k, C, Int[], p)

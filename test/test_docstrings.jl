@@ -48,6 +48,7 @@ const _DOC_ALLOW = Dict{String,String}(
     "ZCTA3" => "Census ZIP Code Tabulation Area, first three digits: the data product's name",
     "FAF5_IDX" => "the FAF5 node map's key column, named for the data product (matches the pin-name shape)",
     "JSON3" => "the JSON3 package's name (matches the tracking-ID shape in backticks)",
+    "X0" => "ala's starting-locations argument (matches the tracking-ID shape); added at component 3",
 )
 
 _docstrip(s) = strip(s, ['(', ')', '`', ',', ';', ' '])
@@ -126,7 +127,6 @@ const PENDING = Tuple{String,String,String}[
     ("poissoncdf", "Tuple{Any, Any}", "src/invtools.jl"),
     ("qbar", "Tuple{Any, Any, Any}", "src/invtools.jl"),
     ("qbar", "Tuple{Any, Any}", "src/invtools.jl"),
-    ("ala", "Tuple{Any, Any, Any}", "src/loctools.jl"),
     ("aligntext", "Tuple{Any, Any, Any, AbstractVector}", "src/maptools.jl"),
     ("ldlabel", "Tuple{Integer, Any}", "src/maptools.jl"),
     ("makemap", "(all methods)", "src/maptools.jl"),

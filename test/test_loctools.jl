@@ -1569,8 +1569,9 @@ _c66_refuses(f, T, text) = (e = _c66_thrown(f); e isa T && occursin(text, _c66_m
     end
 
     @testset "pmedian: p an integer; verbose a Bool" begin
-        @test _c66_refuses(() -> pmedian(2.5, C; verbose = false), ErrorException, "pmedian: `p` must be an integer between 1 and 6 (got 2.5).")
-        @test _c66_refuses(() -> pmedian(2.0, C; verbose = false), ErrorException, "pmedian: `p` must be an integer between 1 and 6 (got 2.0).")
+        @test _c66_refuses(() -> pmedian(2.5, C; verbose = false), ErrorException, "pmedian: `p` must be an integer between 1 and 6 (got 2.5::Float64).")
+        @test _c66_refuses(() -> pmedian(2.0, C; verbose = false), ErrorException, "pmedian: `p` must be an integer between 1 and 6 (got 2.0::Float64).")
+        @test _c66_refuses(() -> pmedian(Int32(2), C; verbose = false), ErrorException, "pmedian: `p` must be an integer between 1 and 6 (got 2::Int32).")
         @test pmedian(2, C; verbose = false)[1:2] == ([3, 6], 13.0)
         @test _c66_thrown(() -> pmedian(2, C; verbose = 1)) isa TypeError
         @test _c66_thrown(() -> ufl(k, C; verbose = 1)) isa TypeError
