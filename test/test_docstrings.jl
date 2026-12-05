@@ -173,17 +173,6 @@ const PENDING = Tuple{String,String,String}[
     ("twoopt", "Tuple{AbstractVector, AbstractMatrix}", "src/routetools.jl"),
     ("twoopt", "Tuple{AbstractVector{<:AbstractVector{<:Integer}}, Any}", "src/routetools.jl"),
     ("twoopt", "Tuple{Any, Any}", "src/routetools.jl"),
-    ("aggshmt", "Tuple{DataFrame}", "src/transtools.jl"),
-    ("charge_ltl", "Tuple{Any, Any, Any}", "src/transtools.jl"),
-    ("charge_tl", "Tuple{Any, Any, Any}", "src/transtools.jl"),
-    ("charge_tl", "Tuple{Real, Any}", "src/transtools.jl"),
-    ("maxpayld", "Tuple{Real, Any}", "src/transtools.jl"),
-    ("minTLC", "Union{Tuple{AbstractDataFrame}, Tuple{AbstractDataFrame, Any}, Tuple{AbstractDataFrame, Any, Any}}", "src/transtools.jl"),
-    ("minTLC", "Union{Tuple{Any}, Tuple{Any, Any}, Tuple{Any, Any, Any}}", "src/transtools.jl"),
-    ("mincharge_tl", "Tuple{Union{NamedTuple, DataFrameRow}}", "src/transtools.jl"),
-    ("qmax_ltl", "Tuple{Any}", "src/transtools.jl"),
-    ("shtr", "(all methods)", "src/transtools.jl"),
-    ("totlogcost", "NTuple{6, Any}", "src/transtools.jl"),
 ]
 
 @testset "docstrings: the controls" begin

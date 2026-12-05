@@ -12,7 +12,7 @@ contract, and `?Logjam.shtr` shows it.
 `sh` is one shipment, a `NamedTuple` or a `DataFrameRow`, or a table of shipments, a `DataFrame` with one row for
 each shipment; `tr` is one truck, a `NamedTuple` (or a `DataFrameRow`). They are one abstraction across the two
 modules: a routing `sh` may carry only `b` and `e`, a transport `sh` the economic fields, and a row with all of
-them works in both, because each function reads only its own fields (the cross-regime test `I5`). The fields
+them works in both, because each function reads only its own fields. The fields
 both modules read (`Kwt`, `Kcu`, `s`, `d`) are the same quantities in both, so `sh` and `tr` are not renamed by
 module.
 
@@ -32,7 +32,7 @@ module.
 # Read when present
 
 A field a function reads is used when `sh` or `tr` has it. An absent field takes the default the function
-documents, the scalar method's or Matlog's: a `tr` without `Kwt`, `Kcu` or `maxTC` is an uncapacitated truck to
+documents: a `tr` without `Kwt`, `Kcu` or `maxTC` is an uncapacitated truck to
 `rteTC`, which then returns the sum of the segment costs, and `charge_tl(d, tr)` derives `r` from `ppi` as the
 scalar `charge_tl` does. A field with no default is required, and its absence is an error from the function
 that reads it. A field a function does not read is ignored, so one row or table passes through the transport
@@ -46,7 +46,7 @@ and the routing calls without projection. Each method's docstring names the fiel
 | `f` | annual demand (ton/yr) | transport |
 | `q` | shipment weight (ton) | `aggshmt` when there is no `f`; `rteTC`, against `Kwt` |
 | `s` | density (lb/ft³) | transport; with `q`, `rteTC` against `Kcu` |
-| `a` | inventory fraction, origin and destination (`α` in the lectures' prose) | transport |
+| `a` | inventory fraction, origin and destination (`α` in formulas) | transport |
 | `v` | unit value (\\\$/ton) | transport |
 | `h` | holding cost rate (1/yr) | transport |
 | `d` | distance (mi) | transport |
@@ -73,8 +73,8 @@ are different carriers.
 
 # Example
 
-The fields of a truck, and one truck used by both modules: Lecture 3.3's carrier, priced over 532 mi by the
-transport functions and given a weight capacity that `rteTC` would check:
+The fields of a truck, and one truck used by both modules: a carrier at the January 2018 TL index, priced over
+532 mi by the transport functions and given a weight capacity that `rteTC` would check:
 
 ```jldoctest
 tr = (r = 2.00*131.0/102.7, Kwt = 25, Kcu = 2750, ppi = 131.0)
@@ -84,6 +84,11 @@ tr = (r = 2.00*131.0/102.7, Kwt = 25, Kcu = 2750, ppi = 131.0)
 
 ((:b, :e, :Kwt, :Kcu, :maxTC, :r, :ppi, :tbmin, :tbmax, :temin, :temax), 1357.2, 6.111111111111112)
 ```
+
+# Extended help
+
+Where a function documents a default for an absent field, the default is the scalar method's or, for the functions
+ported from Matlog, Matlog's.
 """
 const shtr = (sh = (:b, :e, :f, :q, :s, :a, :v, :h, :d, :tL, :tU, :tbmin, :tbmax, :temin, :temax, :avh,
                     :qmax, :qᵒ, :TLCᵒ, :isLTL),
@@ -104,6 +109,67 @@ const _LTL_MAX_CUBE = 650           # ft³, the cube-out limit
 const _LTL_MIN_DIST = 37            # mi
 const _LTL_MAX_DIST = 3354          # mi
 
+# -----------------------------------------------------------------------------
+# Entry checks (v0.3.3, CR 66). Each public method checks its own arguments at entry and refuses, with an
+# `ErrorException` naming the function, an argument no reading of it admits; Logjam's own calls between these
+# functions go to the unchecked bodies (`_rate_ltl`, `_charge_tl`, ...), so no condition is tested twice in one call.
+# A check is a scalar comparison, or one pass over an array the body also passes over.
+# -----------------------------------------------------------------------------
+
+# the elements a check visits: the array itself, or the scalar as a one-tuple
+_vals(x) = x isa Union{AbstractArray,Tuple} ? x : (x,)
+
+# the predicates, each true of an admitted element; `NaN`, `missing` and a non-number fail every one of them
+_p_fnn(e) = e isa Real && isfinite(e) && e >= 0       # a finite number, zero or more
+_p_fpos(e) = e isa Real && isfinite(e) && e > 0       # a finite number above zero
+_p_nn(e) = e isa Real && e >= 0                       # a number, zero or more; `Inf` is admitted
+_p_pos(e) = e isa Real && e > 0                       # a number above zero; `Inf` is admitted
+_p_fnn0(e) = e isa Real && isfinite(e) && e > -_TOL0  # a finite number, zero or more to the zero tolerance
+_p_nn0(e) = e isa Real && e > -_TOL0                  # a number, zero or more to the zero tolerance; `Inf` admitted
+_p_fin(e) = e isa Real && isfinite(e)                 # a finite number
+_p_cnn(e) = e isa Real && e > -eps()                  # a number, zero or more to the band `_transportcost` reads as 0
+
+function _chk(p, x, fn, nm, what)
+    for e in _vals(x)
+        p(e) || error("$fn: `$nm` must be $what (got $e).")
+    end
+    return nothing
+end
+
+# the argument that fails a capacity check, for the message: the first element of `K` that is not above zero
+function _capshow(K)
+    v = collect(_vals(K))
+    i = findfirst(!_p_pos, v)
+    return i === nothing ? (isempty(v) ? K : v[1]) : v[i]
+end
+
+# `Kwt` and `Kcu` are numbers above zero (`Inf` is no limit in that dimension)
+function _chk_caps(fn, Kwt, Kcu)
+    (all(_p_pos, _vals(Kwt)) && all(_p_pos, _vals(Kcu))) ||
+        error("$fn: `Kwt` and `Kcu` must be positive (got $(_capshow(Kwt)) and $(_capshow(Kcu))).")
+    return nothing
+end
+
+# the arguments broadcast together, as broadcasting admits (a row of weights against a column of distances runs)
+function _chk_bcast(fn, names, args...)
+    all(a -> a isa Number, args) && return nothing
+    try
+        Base.Broadcast.broadcast_shape(map(axes, args)...)
+    catch err
+        err isa DimensionMismatch || rethrow()
+        error("$fn: $names must broadcast together (sizes $(join(map(size, args), ", "))).")
+    end
+    return nothing
+end
+
+# the first of `names` that `x` lacks as a property (a `NamedTuple` field or a `DataFrameRow` column), or `nothing`
+function _nofield(x, names::Symbol...)
+    for n in names
+        hasproperty(x, n) || return n
+    end
+    return nothing
+end
+
 """
     rate_ltl(q, s, d; ppi=104.2) -> Float64 or Vector{Float64}
 
@@ -117,6 +183,21 @@ Uses nonlinear regression model fitted to industry tariff tables (CzarLite) cove
 - `s`: Shipment density (lb/ft³).
 - `d`: Shipment distance (miles). Clamp to minimum 37 miles.
 - `ppi`: LTL Producer Price Index (default: 104.2, the 2004 baseline).
+
+# Assumes
+- Each weight `q` is a finite number, zero or more. Refused with an error otherwise (a negative weight, `NaN`
+  or `Inf`).
+- A weight under 0.075 ton (150 lb), zero included, is priced as 0.075 ton. Not checked: a stated meaning.
+- A weight over 5 ton is outside the estimate. Reported: the rate is `Inf`.
+- Each density `s` is a finite number above zero. Refused with an error otherwise.
+- A shipment over 650 ft³ (`2000q/s`) is outside the estimate. Reported: the rate is `Inf`.
+- Each distance `d` is a number, zero or more (`Inf` included). Refused with an error otherwise (a negative
+  distance or `NaN`).
+- A distance under 37 mi, zero included, is priced as 37 mi. Not checked: a stated meaning.
+- A distance over 3,354 mi, `Inf` included, is outside the estimate. Reported: the rate is `Inf`.
+- `ppi` is a finite number above zero. Refused with an error otherwise.
+- `q`, `s` and `d` broadcast together. Refused with an error otherwise.
+- `q` is in tons, `s` in lb/ft³, `d` in miles and `ppi` is the LTL index. Not checked: a unit is not in the number.
 
 # Returns
 - Rate in \\\$/ton-mile. Returns `Inf` if q > 5, d > 3354, or 2000q/s > 650.
@@ -145,6 +226,16 @@ rate_ltl([0.5, 1.0], [8.0, 10.0], [250.0, 500.0])  # Vectorized
   doi:10.1080/13675560802392415
 """
 function rate_ltl(q, s, d; ppi=104.2)
+    _chk(_p_fnn, q, "rate_ltl", "q", "finite and non-negative")
+    _chk(_p_fpos, s, "rate_ltl", "s", "finite and positive")
+    _chk(_p_nn, d, "rate_ltl", "d", "non-negative")
+    _chk(_p_fpos, ppi, "rate_ltl", "ppi", "finite and positive")
+    _chk_bcast("rate_ltl", "`q`, `s` and `d`", q, s, d)
+    return _rate_ltl(q, s, d; ppi=ppi)
+end
+
+# the body of `rate_ltl`, unchecked: `charge_ltl`'s own body calls it
+function _rate_ltl(q, s, d; ppi=104.2)
     # Clamp to valid ranges
     q_safe = max.(q, _LTL_MIN_WEIGHT)
     d_safe = max.(d, _LTL_MIN_DIST)
@@ -165,25 +256,35 @@ end
 """
     rate_ltl(q, sh::Union{NamedTuple,DataFrameRow}; ppi=104.2) -> Float64 or Vector{Float64}
 
-Struct-form overload of [`rate_ltl`](@ref). Unpacks `sh.s, sh.d` and dispatches
-to the scalar form `rate_ltl(q, sh.s, sh.d; ppi=ppi)`. `sh` may be a `NamedTuple`
-or `DataFrameRow`; `ppi` is the LTL Producer Price Index keyword (default 104.2).
-Dispatch is safe because `sh` is typed.
+Struct-form overload of [`rate_ltl`](@ref). Reads `sh.s` and `sh.d` and calls the scalar form
+`rate_ltl(q, sh.s, sh.d; ppi=ppi)`, whose conditions apply to the values. `sh` may be a `NamedTuple`
+or `DataFrameRow`; `ppi` is the LTL Producer Price Index keyword (default 104.2). A `sh` without the field `s`
+or `d` is refused with an error.
 """
-rate_ltl(q, sh::Union{NamedTuple, DataFrames.DataFrameRow}; ppi=104.2) = rate_ltl(q, sh.s, sh.d; ppi=ppi)
+function rate_ltl(q, sh::Union{NamedTuple, DataFrames.DataFrameRow}; ppi=104.2)
+    _nofield(sh, :s, :d) === nothing || error("rate_ltl: `sh` must have the fields `s` and `d`.")
+    return rate_ltl(q, sh.s, sh.d; ppi=ppi)
+end
 
+# the example below is the 40 lb, 9 ft³ product of Lecture 3.2, Example 1(e)
 """
     qmax_ltl(s) -> Float64 or Vector{Float64}
 
 Largest shipment (tons) for which the LTL rate estimate is defined at density `s` (lb/ft³):
 `min(5, 650·s/2000)`, the smaller of the 5-ton (10,000 lb) weight ceiling and the 650 ft³
 cube-out limit ([`rate_ltl`](@ref) is `Inf` above either). It is the upper end of the search
-[`minTLC`](@ref) makes over LTL shipment sizes, and the bound a lecture that searches over
+[`minTLC`](@ref) makes over LTL shipment sizes, and the bound any search over
 LTL sizes has to respect.
 
+# Assumes
+- Each density `s` is a finite number, zero or more. Refused with an error otherwise (a negative density, `NaN`
+  or `Inf`).
+- A zero density has a bound of 0: no LTL shipment. Not checked: a stated meaning.
+- `s` is in lb/ft³. Not checked: a unit is not in the number.
+
 # Example
-Lecture 3.2, Example 1(e): the 40 lb, 9 ft³ product has a cube bound of 1.44 ton, and a
-dense product (40 lb/ft³) is held to the 5-ton ceiling:
+A 40 lb, 9 ft³ product has a cube bound of 1.44 ton, and a dense product (40 lb/ft³) is held
+to the 5-ton ceiling:
 
 ```jldoctest
 (round(qmax_ltl(40/9); digits = 2), qmax_ltl(40.0))
@@ -193,7 +294,13 @@ dense product (40 lb/ft³) is held to the 5-ton ceiling:
 (1.44, 5.0)
 ```
 """
-qmax_ltl(s) = min.(_LTL_MAX_WEIGHT, _LTL_MAX_CUBE .* s ./ 2000)
+function qmax_ltl(s)
+    _chk(_p_fnn, s, "qmax_ltl", "s", "finite and non-negative")
+    return _qmax_ltl(s)
+end
+
+# the body of `qmax_ltl`, unchecked: `minTLC`'s body calls it
+_qmax_ltl(s) = min.(_LTL_MAX_WEIGHT, _LTL_MAX_CUBE .* s ./ 2000)
 
 """
     mincharge_tl(; ppi=102.7) -> Float64
@@ -206,6 +313,10 @@ with distance, fitted from industry tariff data using methods similar to Kay & W
 
 # Arguments
 - `ppi`: TL Producer Price Index (default: 102.7, 2004 baseline).
+
+# Assumes
+- `ppi` is a finite number above zero. Refused with an error otherwise.
+- `ppi` is the TL index at the rate's date. Not checked: a unit is not in the number.
 
 # Returns
 - Minimum charge in dollars.
@@ -227,17 +338,24 @@ mincharge_tl(; ppi=108.6)  # 2005 rates → 47.6
   Int. J. Logistics Research and Applications, 12(3):165–193
 """
 function mincharge_tl(; ppi=102.7)
-    return (ppi / 102.7) * 45
+    _chk(_p_fpos, ppi, "mincharge_tl", "ppi", "finite and positive")
+    return _mincharge_tl(ppi)
 end
+
+# the body of `mincharge_tl`, unchecked: the charges and `minTLC`'s body call it
+_mincharge_tl(ppi) = (ppi / 102.7) * 45
 
 """
     mincharge_tl(tr::Union{NamedTuple,DataFrameRow}) -> Float64
 
-Struct-form overload of [`mincharge_tl`](@ref). Reads `tr.ppi` only and dispatches
-to `mincharge_tl(; ppi=tr.ppi)`. Note: `tr.r` is NOT read by this overload (per
-MakePlan §4.D1); `tr` may be a `NamedTuple` or `DataFrameRow` with a `ppi` field.
+Struct-form overload of [`mincharge_tl`](@ref). Reads `tr.ppi` only and calls
+`mincharge_tl(; ppi=tr.ppi)`, whose condition applies to its value. `tr.r` is not read; `tr` may be a `NamedTuple`
+or `DataFrameRow` with a `ppi` field, and is refused with an error without one.
 """
-mincharge_tl(tr::Union{NamedTuple, DataFrames.DataFrameRow}) = mincharge_tl(; ppi=tr.ppi)
+function mincharge_tl(tr::Union{NamedTuple, DataFrames.DataFrameRow})
+    hasproperty(tr, :ppi) || error("mincharge_tl: `tr` must have the field `ppi`.")
+    return mincharge_tl(; ppi=tr.ppi)
+end
 
 """
     mincharge_ltl(d::Real; ppi=104.2) -> Float64
@@ -251,8 +369,16 @@ were empirically fitted from industry tariff data using nonlinear regression met
 similar to those described in Kay & Warsing (2009).
 
 # Arguments
-- `d`: Distance (miles). Must be > 0 and ≤ 3354.
+- `d`: Distance (miles).
 - `ppi`: LTL Producer Price Index (default: 104.2, 2004 baseline).
+
+# Assumes
+- `d` is at most 3,354 mi, the range of the LTL estimate (`Inf` included in the refusal). Refused with an
+  error otherwise.
+- `d` is a number, zero or more. Refused with an error otherwise (a negative distance or `NaN`).
+- A zero distance has no minimum charge: the result is 0.0. Not checked: a stated meaning.
+- `ppi` is a finite number above zero. Refused with an error otherwise.
+- `d` is in miles and `ppi` is the LTL index. Not checked: a unit is not in the number.
 
 # Returns
 - Minimum charge in dollars.
@@ -278,6 +404,14 @@ mincharge_ltl(500.0)  # 500 miles → ≈50.84
 """
 function mincharge_ltl(d::Real; ppi=104.2)
     d > _LTL_MAX_DIST && error("LTL minimum charge not defined for d > $(_LTL_MAX_DIST) miles")
+    d >= 0 || error("mincharge_ltl: `d` must be non-negative (got $d).")
+    _chk(_p_fpos, ppi, "mincharge_ltl", "ppi", "finite and positive")
+    return _mincharge_ltl(d; ppi=ppi)
+end
+
+# the body of `mincharge_ltl`, unchecked: `charge_ltl`'s body calls it, after `rate_ltl` is finite, so `d <= 3354`
+function _mincharge_ltl(d::Real; ppi=104.2)
+    d > _LTL_MAX_DIST && error("LTL minimum charge not defined for d > $(_LTL_MAX_DIST) miles")
     d <= 0 && return 0.0
     return (ppi / 104.2) * (45 + d^(28/19) / 1625)
 end
@@ -290,6 +424,8 @@ end
 const _TOL0 = 1e-4
 _is0(x) = abs(x) < _TOL0
 
+# the examples of `charge_tl` below: the 6-ton shipment is Lecture 3.2, Example 1(c) (300 cartons of 40 lb, 9 ft³,
+# Raleigh to Gainesville, 532 mi, at the January 2018 TL index of 131.0)
 """
     charge_tl(q, s, d; r=nothing, Kwt=25.0, Kcu=2750.0, ppi=102.7) -> Float64
 
@@ -302,11 +438,33 @@ Calculate TL transport charge (combining distance cost and minimum charge).
 - `r`: TL rate per loaded truck-mile (\\\$/mi). When it is not passed it is derived
   from `ppi` as `2.00 * ppi / 102.7` (the \\\$2.00 of the 102.7 baseline, escalated
   with the index; 2.00 at the default `ppi`). A `r` that is passed is used as it is
-  and never escalated again, so a caller that has already escalated it, as every
-  lecture does (`r = 2.00*ppi/102.7`), gets that rate (D5).
+  and never escalated again, so a caller that has already escalated it gets that rate.
 - `Kwt`: Truck weight capacity (tons). Default: 25.0.
 - `Kcu`: Truck effective cube capacity (ft³). Default: 2750.0.
 - `ppi`: TL Producer Price Index. Default: 102.7.
+
+# Assumes
+- `q`, `s`, `d`, `r`, `Kwt`, `Kcu` and `ppi` are single numbers (`r` may be `nothing`). Refused with an error
+  otherwise; broadcasting, `charge_tl.(q, s, d)`, charges several shipments.
+- The weight `q` is a finite number, zero or more. Refused with an error otherwise (a weight below `-1e-4`,
+  `NaN` or `Inf`).
+- A weight within `1e-4` ton of zero is charged nothing. Not checked: a stated meaning (the zero tolerance).
+- The density `s` is a finite number above zero. Refused with an error otherwise.
+- The distance `d` is a number, zero or more (`Inf` included). Refused with an error otherwise (a distance below
+  `-1e-4` or `NaN`).
+- A zero distance costs nothing, and within `1e-4` mi there is no minimum charge. Not checked: a stated meaning
+  (the zero tolerance).
+- An infinite distance (a lane not allowed) costs `Inf`. Reported: the charge is `Inf`.
+- `r` is `nothing` (derived from `ppi`) or a finite number, zero or more. Refused with an error otherwise.
+- `r` and `d` are not zero and infinite together. Refused with an error: the charge would be `NaN`.
+- `Kwt` and `Kcu` are numbers above zero. Refused with an error otherwise.
+- An infinite `Kwt` or `Kcu` is no limit in that dimension, the other bounds the payload. Not checked: a stated
+  meaning.
+- `Kwt` and `Kcu` are not both infinite. Refused with an error: no truck would be needed and the charge would be
+  the minimum charge alone.
+- `ppi` is a finite number above zero. Refused with an error otherwise.
+- `q` is in tons, `s` in lb/ft³, `d` in miles, `Kwt` in tons, `Kcu` in ft³, `r` in \\\$/mi already at the index
+  `ppi` (a passed `r` is never escalated) and `ppi` is the TL index. Not checked: a unit is not in the number.
 
 # Returns
 - Transport charge in dollars.
@@ -317,19 +475,19 @@ c_TL = max(⌈q/q_max⌉ × r × d, MC_TL)
 where q_max = min(Kwt, s × Kcu / 2000)
 ```
 
-The TL minimum charge applies once to the shipment, not once to each truck: the
-chapter defines the independent charge as `max{c_TL, MC_TL}` (N3). The charge is 0
-when `q = 0` (no truck is sent) or `d = 0` (the product is already there), as the
-chapter and Matlog's `transcharge` have it (N4, CR 15; ruling Q3, 2026-10-04).
+The TL minimum charge applies once to the shipment, not once to each truck: Freight Transport (Kay 2023)
+defines the independent charge as `max{c_TL, MC_TL}`. The charge is 0
+when `q = 0` (no truck is sent) or `d = 0` (the product is already there), as
+Freight Transport has it.
 
-**Zero tolerance (TRN3).** As in Matlog's `transcharge` and `mincharge`, a weight of less
+**Zero tolerance.** A weight of less
 than `1e-4` ton is charged nothing, and a distance of less than `1e-4` mi carries no
 minimum charge, so the charge there is `⌈q/q_max⌉ × r × d` alone: a supplier that an
 optimizer has placed `9e-9` mi from the facility costs about `2e-8` dollars a truck, not
 the minimum charge. At exactly `1e-4` the minimum applies.
 
 # Example
-Lecture 3.2, Example 1(c): the 6-ton shipment (300 cartons of 40 lb, 9 ft³) from
+A 6-ton shipment (300 cartons of 40 lb, 9 ft³) from
 Raleigh to Gainesville, 532 mi, at the January 2018 TL index of 131.0:
 
 ```jldoctest
@@ -340,8 +498,8 @@ round(charge_tl(6.0, 40/9, 532; r = 2.00*131.0/102.7, ppi = 131.0); digits = 2)
 1357.2
 ```
 
-The same charge from the index alone: with no `r` the rate is `2.00 * ppi / 102.7`,
-Lecture 3.2's `rTL = 2.00ppiTL/102.7`; a rate that is passed is used as it is:
+The same charge from the index alone: with no `r` the rate is `2.00 * ppi / 102.7`;
+a rate that is passed is used as it is:
 
 ```jldoctest
 c = charge_tl(6.0, 40/9, 532; ppi = 131.0)
@@ -353,7 +511,7 @@ c = charge_tl(6.0, 40/9, 532; ppi = 131.0)
 (1357.2, true, 1596.0)
 ```
 
-Cube-limited loads need more trucks (Lecture 3.2: `q_max` = 11 ton at 8 lb/ft³, so
+Cube-limited loads need more trucks (`q_max` = 11 ton at 8 lb/ft³, so
 30 ton is 3 trucks):
 
 ```jldoctest
@@ -364,8 +522,8 @@ Cube-limited loads need more trucks (Lecture 3.2: `q_max` = 11 ton at 8 lb/ft³,
 (1000.0, 3000.0)
 ```
 
-Two trucks over 10 mi cost one minimum charge (45), not two, as in the chapter's
-`max{c_TL, MC_TL}` (Freight Transport, the independent charge; Matlog `transcharge`):
+Two trucks over 10 mi cost one minimum charge (45), not two, as in
+`max{c_TL, MC_TL}` (Freight Transport, the independent charge):
 
 ```jldoctest
 charge_tl(30.0, 30.0, 10.0)
@@ -375,7 +533,7 @@ charge_tl(30.0, 30.0, 10.0)
 45.0
 ```
 
-Matlog's zero tolerance (`transcharge` and `mincharge`, `tol0 = 1e-4`): a facility `9e-9` mi
+The zero tolerance of `1e-4`: a facility `9e-9` mi
 from its supplier pays no minimum charge, a shipment of `9e-5` ton is charged nothing, and
 `2e-4` mi is a distance that pays the minimum:
 
@@ -390,48 +548,89 @@ from its supplier pays no minimum charge, a shipment of `9e-5` ton is charged no
 # References
 - M.G. Kay (2023), Freight Transport (course notes), Section 1.5.1, Eq (1.1-1.2),
   NC State University
+
+# Extended help
+
+The zero charge at `q = 0` or `d = 0`, the independent charge `max{c_TL, MC_TL}` and the zero tolerance `tol0 = 1e-4`
+on a weight are those of Matlog's `transcharge`; the zero tolerance on a distance, with no minimum charge within it, is
+that of Matlog's `mincharge`.
 """
 function charge_tl(q, s, d; r=nothing, Kwt=25.0, Kcu=2750.0, ppi=102.7)
+    (q isa Real && s isa Real && d isa Real) ||
+        error("charge_tl: `q`, `s` and `d` must be numbers; for several shipments broadcast, `charge_tl.(q, s, d)`.")
+    _chk(_p_fnn0, q, "charge_tl", "q", "finite and non-negative")
+    _chk(_p_fpos, s, "charge_tl", "s", "finite and positive")
+    _chk(_p_nn0, d, "charge_tl", "d", "non-negative")
+    (r === nothing || _p_fnn(r)) ||
+        error("charge_tl: `r` must be `nothing` or a finite, non-negative number (got $r).")
+    (_p_pos(Kwt) && _p_pos(Kcu)) || error("charge_tl: `Kwt` and `Kcu` must be positive (got $Kwt and $Kcu).")
+    (isinf(Kwt) && isinf(Kcu)) && error("charge_tl: `Kwt` and `Kcu` cannot both be infinite.")
+    _chk(_p_fpos, ppi, "charge_tl", "ppi", "finite and positive")
+    (iszero(_tlrate(r, ppi)) && isinf(d)) &&
+        error("charge_tl: `r` and `d` cannot be zero and infinite together (the charge would be NaN).")
+    return _charge_tl(q, s, d; r=r, Kwt=Kwt, Kcu=Kcu, ppi=ppi)
+end
+
+# the body of the shipment form of `charge_tl`, unchecked: `minTLC`'s body calls it
+function _charge_tl(q, s, d; r=nothing, Kwt=25.0, Kcu=2750.0, ppi=102.7)
     # nothing to ship (within 1e-4 ton, TRN3), or nowhere to ship it (N4, CR 15)
     (_is0(q) || d == 0) && return 0.0
     rate = _tlrate(r, ppi)                            # derived from ppi only when r is not passed (D5)
     q_max = min(Kwt, s * Kcu / 2000)
     num_trucks = ceil(Int, q / q_max)
-    mc = _is0(d) ? 0.0 : mincharge_tl(; ppi=ppi)      # no minimum within 1e-4 mi (TRN3, Matlog's mincharge)
+    mc = _is0(d) ? 0.0 : _mincharge_tl(ppi)           # no minimum within 1e-4 mi (TRN3, Matlog's mincharge)
     return max(num_trucks * (rate * d), mc)           # one minimum per shipment (N3)
 end
 
 """
     charge_tl(q, sh::Union{NamedTuple,DataFrameRow}, tr) -> Float64
 
-Struct-form overload of [`charge_tl`](@ref). Unpacks `sh.s, sh.d` and
-`tr.r, tr.Kwt, tr.Kcu, tr.ppi`, dispatches to
-`charge_tl(q, sh.s, sh.d; r=tr.r, Kwt=tr.Kwt, Kcu=tr.Kcu, ppi=tr.ppi)`.
-`sh` may be a `NamedTuple` or `DataFrameRow`. Unpacking by field name makes this
-overload independent of the scalar positional order.
+Struct-form overload of [`charge_tl`](@ref). Reads `sh.s, sh.d` and
+`tr.r, tr.Kwt, tr.Kcu, tr.ppi`, and calls
+`charge_tl(q, sh.s, sh.d; r=tr.r, Kwt=tr.Kwt, Kcu=tr.Kcu, ppi=tr.ppi)`, whose conditions apply to the values.
+`sh` may be a `NamedTuple` or `DataFrameRow`. A `sh` without the field `s` or `d`, or a `tr` without one of the
+fields `r`, `Kwt`, `Kcu` and `ppi` (`r` included, though `charge_tl(d, tr)` derives it), is refused with an error.
 """
-charge_tl(q, sh::Union{NamedTuple, DataFrames.DataFrameRow}, tr) = charge_tl(q, sh.s, sh.d; r=tr.r, Kwt=tr.Kwt, Kcu=tr.Kcu, ppi=tr.ppi)
+function charge_tl(q, sh::Union{NamedTuple, DataFrames.DataFrameRow}, tr)
+    _nofield(sh, :s, :d) === nothing || error("charge_tl: `sh` must have the fields `s` and `d`.")
+    f = _nofield(tr, :r, :Kwt, :Kcu, :ppi)
+    f === nothing || error("charge_tl: `tr` must have the fields `r`, `Kwt`, `Kcu` and `ppi` (missing `$f`).")
+    return charge_tl(q, sh.s, sh.d; r=tr.r, Kwt=tr.Kwt, Kcu=tr.Kcu, ppi=tr.ppi)
+end
 
 # the TL rate per loaded mile: `r` as given, or, when it is not, the $2.00 of the 102.7 baseline escalated with the
 # index (D5); one expression for both `charge_tl` methods that derive it
 _tlrate(r, ppi) = r === nothing ? 2.00 * ppi / 102.7 : r
 
+# the examples of the truckload form below: the first is Lecture 5.2, Example 9 (a route's charge at the base
+# index); the second is Lecture 3.3's truck from Raleigh to Gainesville
 """
     charge_tl(d::Real, tr) -> Float64
 
 The charge for one truckload over `d` miles, `max(r·d, MC_TL)`: the loaded miles at the truck's rate, or the TL
-minimum charge if that is more (B9). It is the charge of a single truck, whatever it carries, which is what a
-route's charge is in Lecture 5.2 (`max(2.00 d, MC_TL)` over the route's miles) and what `minTLC`'s TL branch
+minimum charge if that is more. It is the charge of a single truck, whatever it carries, which is
+the charge of a route over its miles (`max(2.00 d, MC_TL)` over the route's miles) and what `minTLC`'s TL branch
 charges a shipment of at most one truckload. Reads `tr.r` and `tr.ppi`; when `tr` has no `r` (or `r = nothing`),
-the rate is derived from `tr.ppi` as `2.00 * ppi / 102.7`, as in the shipment form below (D5). The minimum is
+the rate is derived from `tr.ppi` as `2.00 * ppi / 102.7`, as in the shipment form above. The minimum is
 [`mincharge_tl`](@ref)`(tr)`, so `tr.ppi` is required.
 
 The shipment form `charge_tl(q, s, d; ...)` on the same truck is the same charge whenever its `q`, at least
 `1e-4` ton, fills at most one truck and `d` is at least `1e-4` mi. This form has no zero rule, so at `d = 0` it is
-the minimum charge, as `max(r·d, MC_TL)` is, where the shipment form charges nothing (N4, TRN3).
+the minimum charge, as `max(r·d, MC_TL)` is, where the shipment form charges nothing.
+
+# Assumes
+- `d` is a number, zero or more (`Inf` included). Refused with an error otherwise (a negative distance or `NaN`).
+- A zero distance pays the minimum charge. Not checked: a stated meaning.
+- An infinite distance costs `Inf`. Reported: the charge is `Inf`.
+- `tr` has the field `ppi`; `r` may be absent. Refused with an error otherwise.
+- `tr.r`, when present and not `nothing`, is a finite number, zero or more, and `tr.ppi` is a finite number above
+  zero. Refused with an error otherwise.
+- `tr.r` and `d` are not zero and infinite together. Refused with an error: the charge would be `NaN`.
+- `d` is in miles, `tr.r` in \\\$/mi already at the index `tr.ppi`, and `tr.ppi` is the TL index. Not checked: a
+  unit is not in the number.
 
 # Example
-Lecture 5.2, Ex. 9: at the base index, \\\$2.00 per loaded mile with the minimum charge of \\\$45, a truck sent
+At the base index, \\\$2.00 per loaded mile with the minimum charge of \\\$45, a truck sent
 100 mi and one sent 10 mi; the same truck with its rate derived from the index:
 
 ```jldoctest
@@ -443,8 +642,8 @@ tr = (r = 2.00, ppi = 102.7)
 (200.0, 45.0, 200.0)
 ```
 
-Lecture 3.3's truck from Raleigh to Gainesville, 532 mi at the January 2018 TL index of 131.0, is the charge of
-a full truckload (Lecture 4.3's `cTL`, the shipment form at `q = qmax`):
+A truck from Raleigh to Gainesville, 532 mi at the January 2018 TL index of 131.0, is the charge of
+a full truckload (the shipment form at `q = qmax`):
 
 ```jldoctest
 tr = (r = 2.00*131.0/102.7, Kwt = 25, Kcu = 2750, ppi = 131.0)
@@ -456,8 +655,20 @@ c = charge_tl(532, tr)
 (1357.2, true)
 ```
 """
-charge_tl(d::Real, tr) = max(_tlrate(hasproperty(tr, :r) ? tr.r : nothing, tr.ppi) * d, mincharge_tl(tr))
+function charge_tl(d::Real, tr)
+    d >= 0 || error("charge_tl: `d` must be non-negative (got $d).")
+    hasproperty(tr, :ppi) || error("charge_tl: `tr` must have the field `ppi`.")
+    r = hasproperty(tr, :r) ? tr.r : nothing
+    (r === nothing || _p_fnn(r)) ||
+        error("charge_tl: `tr.r` must be `nothing` or a finite, non-negative number (got $r).")
+    _p_fpos(tr.ppi) || error("charge_tl: `tr.ppi` must be finite and positive (got $(tr.ppi)).")
+    (iszero(_tlrate(r, tr.ppi)) && isinf(d)) &&
+        error("charge_tl: `tr.r` and `d` cannot be zero and infinite together (the charge would be NaN).")
+    return max(_tlrate(r, tr.ppi) * d, _mincharge_tl(tr.ppi))
+end
 
+# the examples of `charge_ltl` below: the shipment is Lecture 3.2, Example 1(d) (15 cartons of 40 lb, 9 ft³,
+# Raleigh to Gainesville, 532 mi, at the January 2018 LTL index of 177.4)
 """
     charge_ltl(q, s, d; ppi=104.2) -> Float64
 
@@ -469,6 +680,25 @@ Calculate LTL transport charge (rate × weight × distance, or minimum charge).
 - `d`: Distance (miles).
 - `ppi`: LTL Producer Price Index. Default: 104.2.
 
+# Assumes
+- `q`, `s`, `d` and `ppi` are single numbers. Refused with an error otherwise; broadcasting,
+  `charge_ltl.(q, s, d)`, charges several shipments.
+- The weight `q` is a finite number, zero or more. Refused with an error otherwise (a weight below `-1e-4`,
+  `NaN` or `Inf`).
+- A weight within `1e-4` ton of zero is charged nothing. Not checked: a stated meaning (the zero tolerance).
+- A weight over 5 ton, or a shipment over 650 ft³, is outside the estimate. Reported: the charge is `Inf`.
+- The density `s` is a finite number above zero. Refused with an error otherwise.
+- The distance `d` is a number, zero or more (`Inf` included). Refused with an error otherwise (a distance below
+  `-1e-4` or `NaN`).
+- A zero distance costs nothing, and within `1e-4` mi there is no minimum charge. Not checked: a stated meaning
+  (the zero tolerance).
+- A weight under 0.075 ton or a distance under 37 mi is priced at the floor of the rate estimate. Not checked: a
+  stated meaning.
+- A distance over 3,354 mi, `Inf` included, is outside the estimate. Reported: the charge is `Inf`.
+- `ppi` is a finite number above zero. Refused with an error otherwise.
+- `q` is in tons, `s` in lb/ft³, `d` in miles and `ppi` is the LTL index (not the TL index). Not checked: a unit
+  is not in the number.
+
 # Returns
 - Transport charge in dollars.
 
@@ -477,14 +707,13 @@ Calculate LTL transport charge (rate × weight × distance, or minimum charge).
 c_LTL = max(r_LTL × q × d, MC_LTL)
 ```
 
-The charge is 0 when `q = 0` or `d = 0` (the chapter's `MC_LTL = 0` for `q = 0`; Matlog's
-`transcharge`), where v0.2.8 charged the minimum for a zero-weight shipment (N4). Matlog's zero
-tolerance applies as in [`charge_tl`](@ref) (TRN4): a weight of less than `1e-4` ton is charged
+The charge is 0 when `q = 0` or `d = 0` (Freight Transport's `MC_LTL = 0` for `q = 0`). The zero tolerance applies as in
+[`charge_tl`](@ref): a weight of less than `1e-4` ton is charged
 nothing, and a distance of less than `1e-4` mi carries no minimum charge, so the charge there is
 `r_LTL × q × d` alone.
 
 # Example
-Lecture 3.2, Example 1(d): 15 cartons of 40 lb, 9 ft³ from Raleigh to Gainesville, 532 mi,
+15 cartons of 40 lb, 9 ft³ from Raleigh to Gainesville, 532 mi,
 at the January 2018 LTL index of 177.4:
 
 ```jldoctest
@@ -495,7 +724,7 @@ round(charge_ltl(15 * 40/2000, 40/9, 532; ppi = 177.4); digits = 2)
 602.81
 ```
 
-Nothing shipped costs nothing, as in Matlog's `transcharge`:
+Nothing shipped costs nothing:
 
 ```jldoctest
 charge_ltl(0.0, 10.0, 500.0)
@@ -508,25 +737,43 @@ charge_ltl(0.0, 10.0, 500.0)
 # References
 - M.G. Kay (2023), Freight Transport (course notes), Section 1.5.2 and 1.5.3,
   Eq (1.5) and (1.8), NC State University
+
+# Extended help
+
+Matlog's `transcharge` charges nothing for a shipment of no weight, as `charge_ltl` does, and has the same zero
+tolerance. Version 0.2.8 charged the minimum for a zero-weight shipment.
 """
 function charge_ltl(q, s, d; ppi=104.2)
+    (q isa Real && s isa Real && d isa Real) ||
+        error("charge_ltl: `q`, `s` and `d` must be numbers; for several shipments broadcast, `charge_ltl.(q, s, d)`.")
+    _chk(_p_fnn0, q, "charge_ltl", "q", "finite and non-negative")
+    _chk(_p_fpos, s, "charge_ltl", "s", "finite and positive")
+    _chk(_p_nn0, d, "charge_ltl", "d", "non-negative")
+    _chk(_p_fpos, ppi, "charge_ltl", "ppi", "finite and positive")
+    return _charge_ltl(q, s, d; ppi=ppi)
+end
+
+# the body of `charge_ltl`, unchecked: `minTLC`'s body calls it, inside Optim's objective
+function _charge_ltl(q, s, d; ppi=104.2)
     # nothing to ship (within 1e-4 ton, TRN4), or nowhere to ship it (N4, CR 15)
     (_is0(q) || d == 0) && return 0.0
-    r = rate_ltl(q, s, d; ppi=ppi)
+    r = _rate_ltl(q, s, d; ppi=ppi)
     isinf(r) && return Inf
-    return max(r * q * d, _is0(d) ? 0.0 : mincharge_ltl(d; ppi=ppi))   # no minimum within 1e-4 mi (TRN4)
+    return max(r * q * d, _is0(d) ? 0.0 : _mincharge_ltl(d; ppi=ppi))   # no minimum within 1e-4 mi (TRN4)
 end
 
 """
     charge_ltl(q, sh::Union{NamedTuple,DataFrameRow}; ppi=104.2) -> Float64
 
-Struct-form overload of [`charge_ltl`](@ref). Unpacks `sh.s, sh.d` and dispatches
-to `charge_ltl(q, sh.s, sh.d; ppi=ppi)`. `sh` may be a `NamedTuple` or
-`DataFrameRow`; `ppi` is the LTL Producer Price Index keyword (default 104.2).
-Unpacking by field name makes this overload independent of the scalar positional
-order; dispatch is safe because `sh` is typed.
+Struct-form overload of [`charge_ltl`](@ref). Reads `sh.s, sh.d` and calls
+`charge_ltl(q, sh.s, sh.d; ppi=ppi)`, whose conditions apply to the values. `sh` may be a `NamedTuple` or
+`DataFrameRow`; `ppi` is the LTL Producer Price Index keyword (default 104.2). A `sh` without the field `s` or `d`
+is refused with an error.
 """
-charge_ltl(q, sh::Union{NamedTuple, DataFrames.DataFrameRow}; ppi=104.2) = charge_ltl(q, sh.s, sh.d; ppi=ppi)
+function charge_ltl(q, sh::Union{NamedTuple, DataFrames.DataFrameRow}; ppi=104.2)
+    _nofield(sh, :s, :d) === nothing || error("charge_ltl: `sh` must have the fields `s` and `d`.")
+    return charge_ltl(q, sh.s, sh.d; ppi=ppi)
+end
 
 """
     maxpayld(s; Kwt=25.0, Kcu=2750.0) -> Float64 or Vector{Float64}
@@ -537,6 +784,16 @@ Determine maximum payload limited by weight or cube capacity.
 - `s`: Shipment density (lb/ft³).
 - `Kwt`: Truck weight capacity (tons). Default: 25.0 (matches `charge_tl`).
 - `Kcu`: Truck cube capacity (ft³). Default: 2750.0 (matches `charge_tl`).
+
+# Assumes
+- Each density `s` is a finite number, zero or more. Refused with an error otherwise (a negative density, `NaN`
+  or `Inf`).
+- A zero density has a payload of 0. Not checked: a stated meaning.
+- `Kwt` and `Kcu` are numbers above zero. Refused with an error otherwise.
+- An infinite `Kwt` or `Kcu` is no limit in that dimension, and both infinite give an infinite payload. Not
+  checked: a stated meaning.
+- `s`, `Kwt` and `Kcu` broadcast together. Refused with an error otherwise.
+- `s` is in lb/ft³, `Kwt` in tons and `Kcu` in ft³. Not checked: a unit is not in the number.
 
 # Returns
 - Maximum payload in tons: min(Kwt, s·Kcu/2000).
@@ -553,34 +810,55 @@ maxpayld(25.0)  # 25 lb/ft³ → 25.0 tons (weight-limited)
   NC State University
 """
 function maxpayld(s; Kwt=25.0, Kcu=2750.0)
-    return min.(Kwt, s .* Kcu ./ 2000)
+    _chk(_p_fnn, s, "maxpayld", "s", "finite and non-negative")
+    _chk_caps("maxpayld", Kwt, Kcu)
+    _chk_bcast("maxpayld", "`s`, `Kwt` and `Kcu`", s, Kwt, Kcu)
+    return _maxpayld(s; Kwt=Kwt, Kcu=Kcu)
 end
+
+# the body of `maxpayld`, unchecked: the truck forms call it at each density, and `minTLC`'s body at its own
+_maxpayld(s; Kwt=25.0, Kcu=2750.0) = min.(Kwt, s .* Kcu ./ 2000)
 
 """
     maxpayld(sh::Union{NamedTuple,DataFrameRow}, tr) -> Float64 or Vector{Float64}
 
-Struct-form overload of [`maxpayld`](@ref). Unpacks `sh.s, tr.Kwt, tr.Kcu` and
-dispatches to `maxpayld(sh.s; Kwt=tr.Kwt, Kcu=tr.Kcu)`. `sh` may be a `NamedTuple`
-or `DataFrameRow`.
+Struct-form overload of [`maxpayld`](@ref). Reads `sh.s, tr.Kwt, tr.Kcu` and
+calls `maxpayld(sh.s; Kwt=tr.Kwt, Kcu=tr.Kcu)`, whose conditions apply to the values. `sh` may be a `NamedTuple`
+or `DataFrameRow`. A `sh` without the field `s`, or a `tr` without `Kwt` or `Kcu`, is refused with an error.
 """
-maxpayld(sh::Union{NamedTuple, DataFrames.DataFrameRow}, tr) = maxpayld(sh.s; Kwt=tr.Kwt, Kcu=tr.Kcu)
+function maxpayld(sh::Union{NamedTuple, DataFrames.DataFrameRow}, tr)
+    (_nofield(sh, :s) === nothing && _nofield(tr, :Kwt, :Kcu) === nothing) ||
+        error("maxpayld: `sh` must have the field `s`, and `tr` the fields `Kwt` and `Kcu`.")
+    return maxpayld(sh.s; Kwt=tr.Kwt, Kcu=tr.Kcu)
+end
 
+# the example of the truck forms below: the first is Lecture 3.4, Example 1 (Code block 2), two suppliers' products
+# and their aggregate shipped to three customers; the last is Lecture 3.4's Code block 29, there written
+# `maxpayld(s3; Kwt = tr3.Kwt, Kcu = tr3.Kcu)`
 """
     maxpayld(s::Real, tr) -> Float64
     maxpayld(s::AbstractVector, tr) -> Vector
     maxpayld(sh::AbstractDataFrame, tr) -> Vector
 
 The maximum payload on the truck `tr` of one density `s` (lb/ft³), `maxpayld(s; Kwt = tr.Kwt, Kcu = tr.Kcu)`, so
-the scalar, vector and table forms all take the truck (D7, TRN2). And of each shipment, from a vector of densities `s`
-or from the table `sh`, whose column `s` it reads (B6): element `i` is `maxpayld(s[i]; Kwt = tr.Kwt, Kcu = tr.Kcu)`, so the
+the scalar, vector and table forms all take the truck. And of each shipment, from a vector of densities `s`
+or from the table `sh`, whose column `s` it reads: element `i` is `maxpayld(s[i]; Kwt = tr.Kwt, Kcu = tr.Kcu)`, so the
 table form equals `[maxpayld(row, tr) for row in eachrow(sh)]`, the row form applied to each row. Reads `tr.Kwt`
 and `tr.Kcu`, both required, as the row form does. Each element is the scalar rule computed on its own density,
 so a range of densities gives the scalar rule's value at each one (the keyword form `maxpayld(s; Kwt, Kcu)` on a
 range does the range's own arithmetic, which can differ in the last place).
 
+# Assumes
+- `tr` has the fields `Kwt` and `Kcu` (`r` and `ppi` are not read), and a table `sh` has the column `s`. Refused
+  with an error otherwise.
+- Each density is a finite number, zero or more, and `Kwt` and `Kcu` are numbers above zero. Refused with an
+  error otherwise, once for the vector or the table rather than once for each element.
+- A zero density has a payload of 0, and an infinite `Kwt` or `Kcu` is no limit in that dimension. Not checked: a
+  stated meaning.
+- `s` is in lb/ft³, `Kwt` in tons and `Kcu` in ft³. Not checked: a unit is not in the number.
+
 # Example
-Lecture 3.4, Ex. 1 (Code block 2): the two suppliers' products and the aggregate shipped to the three
-customers, on a truck of 25 ton and 2,750 ft³:
+Two suppliers' products and the aggregate shipped to the three customers, on a truck of 25 ton and 2,750 ft³:
 
 ```jldoctest
 using DataFrames
@@ -608,8 +886,7 @@ maxpayld([8.0, 15.0, 25.0], (Kwt = 25, Kcu = 2750))
  25.0
 ```
 
-One density on the truck, as Lecture 3.4's Code block 29 computes the payload of its average class-100
-product, 10 lb/ft³, there written `maxpayld(s3; Kwt = tr3.Kwt, Kcu = tr3.Kcu)`:
+One density on the truck: a class-100 product of 10 lb/ft³:
 
 ```jldoctest
 maxpayld(10, (Kwt = 25, Kcu = 2750))
@@ -619,17 +896,28 @@ maxpayld(10, (Kwt = 25, Kcu = 2750))
 13.75
 ```
 """
-maxpayld(s::Real, tr) = maxpayld(s; Kwt = tr.Kwt, Kcu = tr.Kcu)
-function maxpayld(s::AbstractVector, tr)
-    Kwt, Kcu = tr.Kwt, tr.Kcu
-    return [maxpayld(x; Kwt = Kwt, Kcu = Kcu) for x in s]   # the scalar rule at each density: a range broadcast as a range differs in the last place
+function maxpayld(s::Real, tr)
+    _nofield(tr, :Kwt, :Kcu) === nothing || error("maxpayld: `tr` must have the fields `Kwt` and `Kcu`.")
+    return maxpayld(s; Kwt = tr.Kwt, Kcu = tr.Kcu)
 end
-maxpayld(sh::AbstractDataFrame, tr) = maxpayld(sh.s, tr)
+function maxpayld(s::AbstractVector, tr)
+    _nofield(tr, :Kwt, :Kcu) === nothing || error("maxpayld: `tr` must have the fields `Kwt` and `Kcu`.")
+    Kwt, Kcu = tr.Kwt, tr.Kcu
+    _chk(_p_fnn, s, "maxpayld", "s", "finite and non-negative")
+    _chk_caps("maxpayld", Kwt, Kcu)
+    return [_maxpayld(x; Kwt = Kwt, Kcu = Kcu) for x in s]   # the scalar rule at each density: a range broadcast as a range differs in the last place
+end
+function maxpayld(sh::AbstractDataFrame, tr)
+    hasproperty(sh, :s) || error("maxpayld: `sh` must have the column `s`.")
+    return maxpayld(sh.s, tr)
+end
 
 # =============================================================================
 # Total Logistics Cost
 # =============================================================================
 
+# the examples of `totlogcost` below: the first is Lecture 3.3, Example 2 (Code block 16); the second is the case
+# of ISE 453 S20 ICA 7-8, recorded in change request CR 14
 """
     totlogcost(q, c, f, a, v, h) -> Float64
     totlogcost(q, c, params) -> Float64
@@ -652,18 +940,37 @@ TLC = TC + IC, where:
   (as an [`aggshmt`](@ref) result does), the inventory term is `q·avh`, the
   aggregate's own demand-weighted `a·v·h`, instead of `q·a·v·h` from the
   separately averaged `a`, `v` and `h`; the two differ when `h`, `a` and `v`
-  are not alike across the aggregated shipments (CR 14).
+  are not alike across the aggregated shipments.
+
+# Assumes
+- Each shipment size `q` is a finite number. Refused with an error otherwise (`NaN` or `Inf`).
+- A shipment of no size (`q` zero or less) with a charge and a demand costs `Inf`; with no charge or no demand
+  (`c = 0` or `f = 0`) the transport term is 0. Reported: the cost is `Inf` in the first case, as the edge cases
+  below state.
+- Each charge `c` is a number, zero or more. Refused with an error otherwise (a negative charge or `NaN`).
+- An infinite charge (no feasible charge, as `charge_ltl` returns beyond its range) costs `Inf`. Reported: the
+  cost is `Inf`.
+- `c` and `f` are not infinite and zero together. Refused with an error: the cost would be `NaN`.
+- Each demand `f` is a finite number, zero or more. Refused with an error otherwise.
+- `a`, `v` and `h` are finite numbers, zero or more. Refused with an error otherwise.
+- `q`, `c`, `f`, `a`, `v` and `h` broadcast together. Refused with an error otherwise.
+- `params` has the field `f`, and `avh` or else `a`, `v` and `h`. Refused with an error otherwise. When `avh` is
+  present and not `missing` it is a finite number, zero or more, and refused otherwise.
+- A `missing` `avh` (a column filled by `vcat(...; cols = :union)`) falls back to `a·v·h`. Not checked: a stated
+  meaning.
+- `q` is in tons, `c` in \\\$ per shipment of size `q`, `f` in ton/yr, `v` in \\\$/ton and `h` in 1/yr. Not checked:
+  a unit is not in the number.
 
 # Returns
 - Total logistics cost (\\\$/year).
 
 # Edge cases
 - `q = 0` (or less) with a positive charge `c` and demand `f` returns `Inf`: a shipment of
-  no size cannot carry the demand (v0.2.8 returned 4.5e19, `c·f` over `eps()`; N31). With
+  no size cannot carry the demand. With
   `c = 0` (a shipment that costs nothing, as at `d = 0`) or `f = 0` the transport term is 0.
 
 # Example
-Lecture 3.3, Example 2 (Code block 16): 200 ton/yr of a \\\$5,000/ton material,
+200 ton/yr of a \\\$5,000/ton material,
 shipped 750 mi in full 15-ton truckloads at \\\$2.00 per loaded mile, carried at
 `h = 0.11 + 0.3/1.5`, with constant production and use (`a = 1`):
 
@@ -678,7 +985,7 @@ round(totlogcost(qmax, c, 200, 1, 5000, 0.11 + 0.3/1.5); digits = 2)
 ```
 
 An aggregate of products with different carrying rates, valued by its own `avh`
-(ISE 453 S20 ICA 7-8, the case recorded in change request CR 14: 150 ton/yr at
+(150 ton/yr at
 \\\$90,000 and `h` = 0.30, 30 ton/yr at \\\$25,000 and `h` = 0.23, `a` = 1; a 2-ton
 shipment with no transport charge costs 2 × 23,458.33):
 
@@ -691,8 +998,31 @@ round(totlogcost(2.0, 0.0, agg); digits = 2)
 
 46916.67
 ```
+
+# Extended help
+
+For a shipment of no size with a positive charge and demand, v0.2.8 returned 4.5e19 (`c·f` over `eps()`); the
+result is `Inf`.
 """
 function totlogcost(q, c, f, a, v, h)
+    _chk(_p_fin, q, "totlogcost", "q", "a finite number")
+    _chk(_p_cnn, c, "totlogcost", "c", "non-negative")
+    _chk(_p_fnn, f, "totlogcost", "f", "finite and non-negative")
+    _chk(_p_fnn, a, "totlogcost", "a", "finite and non-negative")
+    _chk(_p_fnn, v, "totlogcost", "v", "finite and non-negative")
+    _chk(_p_fnn, h, "totlogcost", "h", "finite and non-negative")
+    _chk_bcast("totlogcost", "`q`, `c`, `f`, `a`, `v` and `h`", q, c, f, a, v, h)
+    _chk_infzero(c, f)
+    return _totlogcost(q, c, f, a, v, h)
+end
+
+# `c` infinite where `f` is zero: `c·f` is NaN, and no kept meaning of either gives it a value
+_infzero(c, f) = isinf(c) && iszero(f)
+_chk_infzero(c, f) = any(_infzero.(c, f)) &&
+    error("totlogcost: `c` and `f` cannot be infinite and zero together (the cost would be NaN).")
+
+# the body of the six-argument `totlogcost`, unchecked: `minTLC`'s body calls it, inside Optim's objective
+function _totlogcost(q, c, f, a, v, h)
     IC = max.(q, 0) .* a .* v .* h
     return _transportcost(q, c, f) .+ IC
 end
@@ -702,8 +1032,24 @@ end
 # six-argument form multiplies q·a·v·h left to right, as it always has, rather than q·(a·v·h), which `_avh`'s
 # product would give and which can differ in the last place
 function totlogcost(q, c, p)
-    _hasavh(p) && return _transportcost(q, c, p.f) .+ max.(q, 0) .* _avh(p)
+    (_nofield(p, :f) === nothing && (_hasavh(p) || _nofield(p, :a, :v, :h) === nothing)) ||
+        error("totlogcost: `params` must have the field `f`, and `avh` or `a`, `v` and `h`.")
+    if _hasavh(p)
+        _chk(_p_fin, q, "totlogcost", "q", "a finite number")
+        _chk(_p_cnn, c, "totlogcost", "c", "non-negative")
+        _chk(_p_fnn, p.f, "totlogcost", "f", "finite and non-negative")
+        _chk(_p_fnn, p.avh, "totlogcost", "params.avh", "finite and non-negative")
+        _chk_bcast("totlogcost", "`q`, `c`, `f` and `avh`", q, c, p.f, p.avh)
+        _chk_infzero(c, p.f)
+        return _totlogcost(q, c, p)
+    end
     return totlogcost(q, c, p.f, p.a, p.v, p.h)
+end
+
+# the body of the row form, unchecked: `minTLC`'s body calls it
+function _totlogcost(q, c, p)
+    _hasavh(p) && return _transportcost(q, c, p.f) .+ max.(q, 0) .* _avh(p)
+    return _totlogcost(q, c, p.f, p.a, p.v, p.h)
 end
 
 # the annual transport cost c·f/q: 0 when c is 0 or f is 0 (nothing is paid), Inf for a positive charge
@@ -717,12 +1063,16 @@ _transportcost(q, c, f) =
 _hasavh(p) = hasproperty(p, :avh) && !ismissing(getproperty(p, :avh))
 _avh(p) = _hasavh(p) ? getproperty(p, :avh) : p.a * p.v * p.h
 
+# the examples of `aggshmt` below: the first is Lecture 3.3, Example 1(m) (Code block 14), the two products of
+# Examples 1(a) and 1(l) shipped together; the second is the case of ISE 453 S20 ICA 7-8, recorded in change
+# request CR 14; the third is the Matlog `aggshmt` example behind the `N2_agg_q` oracle of
+# `test/oracles/transport_edge.csv`
 """
     aggshmt(df::DataFrame) -> NamedTuple
 
 Aggregate multiple shipments into a single equivalent shipment.
 
-Follows Matlog `aggshmt.m` (Note 3): the aggregate copies the **first** shipment
+The aggregate copies the **first** shipment
 (`df[1, :]`), then recomputes the aggregable fields — `f` (sum of demand), `s`
 (total-weight / total-volume harmonic-style mean), and `v`/`h`/`a`
 (demand-weighted arithmetic means). **Every other field — including the
@@ -733,21 +1083,31 @@ The output is therefore a *complete* `sh` row that chains directly into
 
 The result also carries `avh`, the aggregate's inventory coefficient
 `Σ fᵢ aᵢ vᵢ hᵢ / Σ fᵢ` (the demand-weighted mean of each product's own `a·v·h`), always
-present when the table has `a`, `v` and `h` (CR 14). [`totlogcost`](@ref) and
+present when the table has `a`, `v` and `h`. [`totlogcost`](@ref) and
 [`minTLC`](@ref) use it in place of the product of the separately averaged `a`, `v` and
-`h`, which is wrong when those differ across the products (Matlog's `aggshmt` and the ISE 453
-sheets average them separately; this is a recorded departure). When `h` and `a` are alike
+`h`, which is wrong when those differ across the products. When `h` and `a` are alike
 across the shipments, or `v` is, the two agree. `avh` is computed from the rows
 aggregated: a hand-edited `a`, `v` or `h` in the result (`merge(agg, (v = ...))`) does not
 update it, so pass a new `avh` as well, or drop the field with `Base.structdiff(agg, (avh = 0,))`.
 Selecting columns by name with `names(other_table)` or combining with a table that has no
-`avh` column drops or rejects it: see `NEWS.md` (v0.3.0, CR 14).
+`avh` column drops or rejects it: see NEWS.
 
 # Arguments
 - `df`: DataFrame with columns `:f` (demand), `:s` (density), `:v` (value),
         `:h` (holding rate), `:a` (inventory fraction), and typically `:d`
         (distance). If `:f` is missing, `:q` is the weight base: the total is
-        written back to `q`, and no `f` is added (Matlog's `aggshmt.m`, Note 1; N2).
+        written back to `q`, and no `f` is added.
+
+# Assumes
+- `df` has at least one row. Refused with an error otherwise.
+- `df` has a column `f` or else `q`, the weight base. Refused with an error otherwise.
+- Each weight is a finite number, zero or more (not `missing`). Refused with an error otherwise.
+- The weights are not all zero. Refused with an error: the means would be `NaN`.
+- Each density `s`, when the column is present, is a finite number above zero. Refused with an error otherwise.
+- Each `a`, `v` and `h`, when present, is a finite number, zero or more. Refused with an error otherwise.
+- The shipments share one lane: every field other than the weight base, `s`, `v`, `h`, `a` and `avh`, the
+  distance `d` included, is the first row's. Not checked: a stated meaning (the pass-through above).
+- The columns are in the units of `?Logjam.shtr`. Not checked: a unit is not in the number.
 
 # Returns
 - NamedTuple: first-row fields with the weight base (`f`, or `q`), `s, v, h, a`
@@ -755,8 +1115,8 @@ Selecting columns by name with `names(other_table)` or combining with a table th
   `df[1, :]`.
 
 # Example
-Lecture 3.3, Example 1(m): the two products of Examples 1(a) and 1(l), shipped
-together from Raleigh to Gainesville (Code block 14):
+Two products shipped
+together from Raleigh to Gainesville:
 
 ```jldoctest
 using DataFrames
@@ -771,7 +1131,7 @@ agg = aggshmt(sh)
 
 The inventory coefficient of products with different carrying rates is the
 demand-weighted mean of their own `a·v·h`, not the product of the separate means
-(ISE 453 S20 ICA 7-8, recorded in change request CR 14: 150 ton/yr at \\\$90,000 and
+(150 ton/yr at \\\$90,000 and
 `h` = 0.30, 30 ton/yr at \\\$25,000 and `h` = 0.23, `a` = 1):
 
 ```jldoctest
@@ -784,8 +1144,7 @@ agg = aggshmt(DataFrame(f = [150, 30], a = 1, v = [90_000, 25_000], h = [0.30, 0
 (23458.33, 22826.39)
 ```
 
-With shipment sizes `q` and no demand `f`, the sizes are summed into `q` (the Matlog
-`aggshmt` example used for the `N2_agg_q` oracle in `test/oracles/transport_edge.csv`):
+With shipment sizes `q` and no demand `f`, the sizes are summed into `q`:
 
 ```jldoctest
 using DataFrames
@@ -798,11 +1157,27 @@ agg = aggshmt(df)
 
 (45.0, false)
 ```
+
+# Extended help
+
+The aggregate follows Matlog's `aggshmt.m`: it copies the first shipment, because aggregated shipments share one
+lane, and a table with no `f` has its sizes `q` summed into `q`. Matlog's `aggshmt` averages `a`, `v` and `h`
+separately and does not carry `avh`; carrying it is a departure, recorded in NEWS. The last example is the Matlog
+`aggshmt` example.
 """
 function aggshmt(df::DataFrame)
+    nrow(df) >= 1 || error("aggshmt: `df` must have at least one row.")
+    (hasproperty(df, :f) || hasproperty(df, :q)) || error("aggshmt: `df` must have a column `f` or `q`.")
     # Weight base: f if available, otherwise q (Matlog Note 1); the total goes back into it (N2)
     wcol = hasproperty(df, :f) ? :f : :q
     weight = df[!, wcol]
+    all(_p_fnn, weight) || error("aggshmt: `df.$wcol` must hold finite, non-negative numbers.")
+    all(iszero, weight) && error("aggshmt: `df.$wcol` must not be all zero.")
+    hasproperty(df, :s) && (all(_p_fpos, df.s) || error("aggshmt: `df.s` must hold finite, positive numbers."))
+    for nm in (:v, :h, :a)
+        hasproperty(df, nm) && (all(_p_fnn, df[!, nm]) ||
+            error("aggshmt: `df.$nm` must hold finite, non-negative numbers."))
+    end
     total = sum(weight)
 
     # Start from the first shipment so d and every other field pass through
@@ -820,6 +1195,8 @@ function aggshmt(df::DataFrame)
     return merge(NamedTuple(df[1, :]), (; upd...))
 end
 
+# the examples of `minTLC` below: the first two are Lecture 3.3, Example 1 (Code block 12), 20 ton/yr of a
+# $25,000/ton product (and, at $85,000/ton, Example 1(k))
 """
     minTLC(sh; tr = nothing, ppi_ltl = nothing) -> NamedTuple
     minTLC(sh, tr, ppi_ltl) -> NamedTuple
@@ -829,8 +1206,7 @@ TL only, LTL only, or both modes depending on which arguments are provided. The
 carrier and the LTL index are given by keyword (`tr`, `ppi_ltl`) or positionally, as in
 `minTLC(sh, tr, ppi_ltl)`.
 
-**The positional form is kept and unchanged** (about 40 course calls write it; this note is
-its whole deprecation): its third argument is the *LTL* PPI, while `tr.ppi` is the TL PPI, and
+**The positional form is kept and unchanged:** its third argument is the *LTL* PPI, while `tr.ppi` is the TL PPI, and
 the keyword form says which is which. Giving the same argument both ways is an `ArgumentError`.
 
 # Call modes
@@ -843,11 +1219,9 @@ the keyword form says which is which. Giving the same argument both ways is an `
   sizes and returns the mode with the lower TLC; `isLTL = true` iff LTL is selected.
 - **Degenerate** (`minTLC(sh)` — neither provided): Returns
   `(qᵒ=nothing, TLCᵒ=Inf, isLTL=false)`.
-- **Zero distance** (`sh.d` within `1e-4` mi of 0, Matlog's zero tolerance, with `tr` or
+- **Zero distance** (`sh.d` within `1e-4` mi of 0, the zero tolerance, with `tr` or
   `ppi` given): nothing is shipped, so the result is `(qᵒ=0.0, TLCᵒ=0.0, isLTL=false)` in
-  every call mode (CR 15, TRN3; v0.2.8 sized the shipment by the TL minimum charge, and
-  before TRN3 a distance such as the `9e-9` mi an optimizer leaves between a facility and
-  its supplier was sized by it too).
+  every call mode.
 
 # Arguments
 
@@ -855,11 +1229,45 @@ the keyword form says which is which. Giving the same argument both ways is an `
   `f` (demand, ton/yr), `s` (density, lb/ft³), `a` (inventory fraction), `v`
   (unit value, \\\$/ton), `h` (holding rate, 1/yr), `d` (distance, mi). A row with
   an `avh` field (an [`aggshmt`](@ref) result) is sized and costed with `avh` in place
-  of `a·v·h` (CR 14).
+  of `a·v·h`.
 - `tr`: Carrier `NamedTuple` with fields `r`, `Kwt`, `Kcu`, `ppi` (TL). Pass
   `nothing` (or leave out) for LTL-only mode.
 - `ppi_ltl`: LTL Producer Price Index scalar (the third positional argument).
   Pass `nothing` (or leave out) for TL-only mode.
+
+# Assumes
+- The carrier and the LTL index are each given once, positionally or by keyword. Refused with an `ArgumentError`
+  otherwise.
+- With neither a carrier nor an LTL index there is nothing to size. Reported: the result is
+  `(qᵒ=nothing, TLCᵒ=Inf, isLTL=false)`, and no field of `sh` is read.
+- `sh` has the fields the mode reads: `d`, `f`, `s`, and `avh` or else `a`, `v` and `h`. Refused with an error
+  otherwise.
+- The distance `sh.d` is a number, zero or more (`Inf` included). Refused with an error otherwise (a distance
+  below `-1e-4` or `NaN`).
+- A shipment within `1e-4` mi of its destination is sized 0 at no cost. Not checked: a stated meaning (the
+  zero tolerance).
+- Beyond 3,354 mi there is no LTL option. Not checked: a stated meaning; LTL is left out.
+- An infinite distance (a lane not allowed) has no finite cost. Reported: with a carrier the TL answer has
+  `TLCᵒ = Inf` at `qᵒ` the payload, and LTL is left out.
+- The demand `sh.f` is a finite number, zero or more. Refused with an error otherwise.
+- The density `sh.s` is a finite number above zero. Refused with an error otherwise.
+- Below 0.231 lb/ft³ (150/650) there is no LTL size. Not checked: a stated meaning; LTL is left out.
+- `sh.a`, `sh.v` and `sh.h`, or `sh.avh` when present and not `missing`, are finite numbers, zero or more
+  (`a·v·h = 0` is valid: no inventory cost, so TL ships a full payload). Refused with an error otherwise.
+- With a carrier, `sh.f` and `a·v·h` are not both zero. Refused with an error: there is nothing to balance.
+- With a carrier, an infinite `sh.d` is not combined with `sh.f = 0` or `tr.r = 0`. Refused with an error: the
+  size would be `NaN`.
+- `tr` has the fields `r`, `Kwt`, `Kcu` and `ppi`, and `tr.r` is a number (it is not derived from `ppi`). Refused
+  with an error otherwise.
+- `tr.r` is a finite number, zero or more. Refused with an error otherwise.
+- `tr.Kwt` and `tr.Kcu` are above zero and not both infinite (one infinite is no limit in that dimension).
+  Refused with an error otherwise.
+- `tr.ppi` is a finite number above zero. Refused with an error otherwise.
+- `ppi_ltl` is a finite number above zero. Refused with an error otherwise.
+- The LTL total cost is unimodal between 0.075 ton and `qmax_ltl(sh.s)`, so that the bracketed search finds its
+  minimum. Not checked: no code can test it.
+- `ppi_ltl` is the LTL index while `tr.ppi` is the TL index, and the units are those of `?Logjam.shtr`. Not
+  checked: a unit is not in the number.
 
 # Returns
 
@@ -874,12 +1282,11 @@ The Optim search for the LTL optimal `q` uses hard-coded bounds:
 - Lower: `150/2000` ton (150 lb, the LTL minimum shipment weight).
 - Upper: [`qmax_ltl`](@ref)`(sh.s)` = `min(5, 650·sh.s/2000)` ton — the smaller of the LTL
   weight ceiling (5 ton = 10,000 lb) and the density-derived cube-out limit (650 ft³ ×
-  density converted to tons), following the ISE 754 lecture convention.
+  density converted to tons).
 
 **Bracket guard.** For a density below `150/650` ≈ 0.231 lb/ft³ the upper bound
 is below the lower one: no LTL shipment is possible, and the LTL option is left out as if
-`ppi_ltl` were not given (Matlog does the same), where v0.2.8 stopped with an error from
-the optimizer.
+`ppi_ltl` were not given.
 
 # Beyond the LTL estimate's range
 
@@ -888,9 +1295,9 @@ exists: the call does not warn or throw**. LTL-only returns `(qᵒ=nothing, TLC�
 and the both-modes call returns the TL result. Check `sh.d <= 3354` first where it matters.
 
 # Example
-Lecture 3.3, Example 1 (Code block 12): 20 ton/yr of a \\\$25,000/ton, 40 lb, 9 ft³ product
+20 ton/yr of a \\\$25,000/ton, 40 lb, 9 ft³ product
 shipped 532 mi from Raleigh to Gainesville at the January 2018 PPIs (TL 131.0, LTL 177.4);
-TL is selected. At \\\$85,000/ton (Example 1(k)) LTL is selected.
+TL is selected. At \\\$85,000/ton LTL is selected.
 
 ```jldoctest
 sh = (f=20.0, s=40/9, a=1.0, v=25_000.0, h=0.30, d=532.0)
@@ -926,22 +1333,39 @@ minTLC(sh; ppi_ltl = 177.4)
 
 (qᵒ = nothing, TLCᵒ = Inf, isLTL = false)
 ```
+
+# Extended help
+
+The zero tolerance of `1e-4` mi is Matlog's. Matlog also leaves the LTL option out when no LTL size exists, as
+`minTLC` does for a density below 150/650 lb/ft³, where v0.2.8 stopped with an error from the optimizer. Version
+0.2.8 sized a zero-distance shipment by the TL minimum charge, and until the zero tolerance so did a distance such
+as the `9e-9` mi an optimizer leaves between a facility and its supplier.
 """
 function minTLC(sh, tr_pos=nothing, ppi_pos=nothing; tr=nothing, ppi_ltl=nothing)
     tr, ppi = _mintlc_modes(tr_pos, ppi_pos, tr, ppi_ltl)
+    _mintlc_chk_args(tr, ppi)
+    if tr !== nothing || ppi !== nothing
+        _mintlc_chk_fields(sh, false)
+        _mintlc_chk_row(sh, tr, ppi, nothing)
+    end
+    return _minTLC(sh, tr, ppi)
+end
+
+# the body of the row form of `minTLC`, unchecked: the table form calls it for each row
+function _minTLC(sh, tr, ppi)
     qᵒ, TLCᵒ, isLTL = nothing, Inf, false
     # CR 15, TRN3: a shipment over zero distance (within 1e-4 mi) costs nothing, so it is sized 0 and its TLC is 0
     (tr !== nothing || ppi !== nothing) && _is0(sh.d) && return (qᵒ = 0.0, TLCᵒ = 0.0, isLTL = false)
     if tr !== nothing
-        qTL = min(sqrt((sh.f * max(tr.r*sh.d, mincharge_tl(tr))) / _avh(sh)),   # a·v·h, or an aggregate's avh (CR 14)
-                  maxpayld(sh, tr))
-        TLCtl = totlogcost(qTL, charge_tl(qTL, sh, tr), sh)
+        qTL = min(sqrt((sh.f * max(tr.r*sh.d, _mincharge_tl(tr.ppi))) / _avh(sh)),   # a·v·h, or an aggregate's avh (CR 14)
+                  _maxpayld(sh.s; Kwt=tr.Kwt, Kcu=tr.Kcu))
+        TLCtl = _totlogcost(qTL, _charge_tl(qTL, sh.s, sh.d; r=tr.r, Kwt=tr.Kwt, Kcu=tr.Kcu, ppi=tr.ppi), sh)
         qᵒ, TLCᵒ = qTL, TLCtl
     end
-    if ppi !== nothing && _LTL_MIN_WEIGHT < qmax_ltl(sh.s)      # bracket guard: below 0.231 lb/ft³ there is no LTL size
-        qLTL = optimize(q -> totlogcost(q, charge_ltl(q, sh; ppi=ppi), sh),
-                        _LTL_MIN_WEIGHT, qmax_ltl(sh.s)).minimizer
-        TLCltl = totlogcost(qLTL, charge_ltl(qLTL, sh; ppi=ppi), sh)
+    if ppi !== nothing && _LTL_MIN_WEIGHT < _qmax_ltl(sh.s)      # bracket guard: below 0.231 lb/ft³ there is no LTL size
+        qLTL = optimize(q -> _totlogcost(q, _charge_ltl(q, sh.s, sh.d; ppi=ppi), sh),
+                        _LTL_MIN_WEIGHT, _qmax_ltl(sh.s)).minimizer
+        TLCltl = _totlogcost(qLTL, _charge_ltl(qLTL, sh.s, sh.d; ppi=ppi), sh)
         if TLCltl < TLCᵒ
             qᵒ, TLCᵒ, isLTL = qLTL, TLCltl, true
         end
@@ -958,20 +1382,76 @@ function _mintlc_modes(tr_pos, ppi_pos, tr, ppi_ltl)
     return (tr === nothing ? tr_pos : tr), (ppi_ltl === nothing ? ppi_pos : ppi_ltl)
 end
 
+# the checks of `minTLC` on the carrier and the LTL index, once for a call or a table
+function _mintlc_chk_args(tr, ppi)
+    if tr !== nothing
+        (_nofield(tr, :r, :Kwt, :Kcu, :ppi) === nothing && tr.r isa Real) ||
+            error("minTLC: `tr` must have the fields `r`, `Kwt`, `Kcu` and `ppi`, with `r` a number.")
+        _p_fnn(tr.r) || error("minTLC: `tr.r` must be finite and non-negative (got $(tr.r)).")
+        (_p_pos(tr.Kwt) && _p_pos(tr.Kcu) && !(isinf(tr.Kwt) && isinf(tr.Kcu))) ||
+            error("minTLC: `tr.Kwt` and `tr.Kcu` must be positive and not both infinite.")
+        _p_fpos(tr.ppi) || error("minTLC: `tr.ppi` must be finite and positive (got $(tr.ppi)).")
+    end
+    ppi === nothing || _p_fpos(ppi) || error("minTLC: `ppi_ltl` must be finite and positive (got $ppi).")
+    return nothing
+end
+
+# the fields (a row) or columns (a table) of `sh` that `minTLC` reads in every mode but the degenerate one
+function _mintlc_chk_fields(sh, table::Bool)
+    what = table ? "column" : "field"
+    for nm in (:f, :s, :d)
+        hasproperty(sh, nm) || error("minTLC: `sh` must have the $what `$nm`.")
+    end
+    return nothing
+end
+
+# the checks of `minTLC` on the values of one row of `sh`; `rn` is the row's number in a table, or `nothing`
+function _mintlc_chk_row(sh, tr, ppi, rn)
+    pre = rn === nothing ? "minTLC: " : "minTLC: row $rn: "
+    _p_nn0(sh.d) || error(pre, "`sh.d` must be non-negative (got $(sh.d)).")
+    _p_fnn(sh.f) || error(pre, "`sh.f` must be finite and non-negative (got $(sh.f)).")
+    _p_fpos(sh.s) || error(pre, "`sh.s` must be finite and positive (got $(sh.s)).")
+    if _hasavh(sh)
+        _p_fnn(sh.avh) || error(pre, "`sh.avh` must be finite and non-negative (got $(sh.avh)).")
+    else
+        _nofield(sh, :a, :v, :h) === nothing ||
+            error(pre, "`sh` must have the field `avh`, or the fields `a`, `v` and `h`.")
+        for nm in (:a, :v, :h)
+            x = getproperty(sh, nm)
+            _p_fnn(x) || error(pre, "`sh.$nm` must be finite and non-negative (got $x).")
+        end
+    end
+    if tr !== nothing
+        (iszero(sh.f) && iszero(_avh(sh))) &&
+            error(pre, "`sh.f` and `a·v·h` cannot both be zero when a carrier `tr` is given.")
+        (isinf(sh.d) && (iszero(sh.f) || iszero(tr.r))) &&
+            error(pre, "an infinite `sh.d` cannot be combined with `sh.f = 0` or `tr.r = 0` when a carrier `tr` is given (the size would be NaN).")
+    end
+    return nothing
+end
+
+# the example of the table form below: the $85,000 product of Lecture 3.3, Example 1(k), and a second product
+# (Example 1(l), Code block 13)
 """
     minTLC(sh::AbstractDataFrame, tr, ppi_ltl) -> DataFrame
     minTLC(sh::AbstractDataFrame; tr = nothing, ppi_ltl = nothing) -> DataFrame
 
-The minimum-TLC shipment of every row of the table `sh` (B6): a new table, `sh`'s columns unchanged and in their
+The minimum-TLC shipment of every row of the table `sh`: a new table, `sh`'s columns unchanged and in their
 order, with the columns `qᵒ`, `TLCᵒ` and `isLTL` added, each row's values those of the row form
-`minTLC(row, tr, ppi_ltl)` above. It is what a lecture writes as
-`transform!(sh, AsTable(:) => ByRow(row -> minTLC(row, tr, ppi_ltl)) => AsTable)`, with `sh` itself left as it
+`minTLC(row, tr, ppi_ltl)` above. It is what
+`transform!(sh, AsTable(:) => ByRow(row -> minTLC(row, tr, ppi_ltl)) => AsTable)` gives, with `sh` itself left as it
 was. The call modes are the row form's (TL only, LTL only, both; positional or keyword), and each row reads the
 fields the row form reads. A `qᵒ`, `TLCᵒ` or `isLTL` column already in `sh`, from an earlier call, is replaced
 in its place, as `transform!` replaces it.
 
+# Assumes
+- The table has the columns the mode reads (`d`, `f`, `s`, and `avh` or else `a`, `v` and `h`), and `tr` and
+  `ppi_ltl` meet the conditions of the row form. Refused with an error otherwise, once for the table.
+- Each row meets the conditions of the row form on its values. Refused with an error that names the row, before
+  any row is sized.
+
 # Example
-Lecture 3.3, Ex. 1(l) (Code block 13): the \\\$85,000 product of Ex. 1(k) and a second product, 80 ton/yr of
+The \\\$85,000/ton product (20 ton/yr, 40 lb, 9 ft³) and a second product, 80 ton/yr of
 Class 60 material (32.16 lb/ft³) worth \\\$5,000/ton, both shipped 532 mi at the January 2018 PPIs; the first is
 selected LTL, the second TL:
 
@@ -989,7 +1469,14 @@ res = minTLC(sh, tr, 177.4)
 """
 function minTLC(sh::AbstractDataFrame, tr_pos = nothing, ppi_pos = nothing; tr = nothing, ppi_ltl = nothing)
     tr, ppi = _mintlc_modes(tr_pos, ppi_pos, tr, ppi_ltl)
-    res = [minTLC(row, tr, ppi) for row in eachrow(sh)]
+    _mintlc_chk_args(tr, ppi)
+    if tr !== nothing || ppi !== nothing
+        _mintlc_chk_fields(sh, true)
+        for (i, row) in enumerate(eachrow(sh))
+            _mintlc_chk_row(row, tr, ppi, i)
+        end
+    end
+    res = [_minTLC(row, tr, ppi) for row in eachrow(sh)]
     out = DataFrame(sh; copycols = true)
     out.qᵒ = [x.qᵒ for x in res]
     out.TLCᵒ = [x.TLCᵒ for x in res]

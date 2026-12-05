@@ -1575,10 +1575,13 @@ _wp4_sametable(a, b) = names(a) == names(b) && all(a[!, n] == b[!, n] for n in n
         @test isempty(bad)
         @test isequal(qmax_ltl(collect(0.1:0.1:50)), TrV030.qmax_ltl(collect(0.1:0.1:50)))
         @test isequal(qmax_ltl(0.1:0.1:50), TrV030.qmax_ltl(0.1:0.1:50))
-        bad = [d for d in Any[0, -1, 1e-5, 37, 250.0, 532, 3354, 3354.0]
+        bad = [d for d in Any[0, 1e-5, 37, 250.0, 532, 3354, 3354.0]
                if !(mincharge_ltl(d) === TrV030.mincharge_ltl(d) &&
                     mincharge_ltl(d; ppi = 177.4) === TrV030.mincharge_ltl(d; ppi = 177.4))]
         @test isempty(bad)
+        # v0.3.3 (CR 66, ruling G5): a negative distance, which v0.3.0's body read as 0.0, is refused, with and without ppi
+        @test_throws ErrorException("mincharge_ltl: `d` must be non-negative (got -1).") mincharge_ltl(-1)
+        @test_throws ErrorException("mincharge_ltl: `d` must be non-negative (got -1).") mincharge_ltl(-1; ppi = 177.4)
         # totlogcost on a row with and without its own avh and with a missing avh; _avh the same
         rows = Any[(f = 20, a = 1, v = 25_000, h = 0.3), (f = 20.0, a = 0.5, v = 85_000.0, h = 0.31),
                    (f = 150.0, a = 1, v = 9000.0, h = 0.28, avh = 23458.333333333332),
@@ -1633,5 +1636,324 @@ _wp4_sametable(a, b) = names(a) == names(b) && all(a[!, n] == b[!, n] for n in n
         src = read(joinpath(pkgdir(Logjam), "src", "transtools.jl"), String)
         @test count("Row, column or table", src) == 1
         @test !occursin("Unified `sh`/`tr` field contract", src)
+    end
+end
+
+# ==== v0.3.3 (CR 66): the entry checks of src/transtools.jl ====
+# Each new refusal: a violating input raises an error whose message holds the check's text, and the nearest valid input
+# at the same boundary is accepted with its v0.3.2 result. Each kept condition: its stated meaning. Each body moved
+# behind a checked entry: the internal caller's result is unchanged on an instance pinned above.
+
+@testset "CR 66 (v0.3.3): transtools checks its inputs" begin
+    # the message of the ErrorException a call raises, or `nothing` when it raises none
+    errmsg(f) = try
+        f()
+        nothing
+    catch e
+        e isa ErrorException ? e.msg : e
+    end
+    refused(f, text) = (m = errmsg(f); m isa String && occursin(text, m))
+
+    sh0 = (f = 20.0, s = 40/9, a = 1.0, v = 25_000.0, h = 0.30, d = 532.0)
+    tr0 = (r = 2.00*131.0/102.7, Kwt = 25.0, Kcu = 2750.0, ppi = 131.0)
+
+    @testset "rate_ltl" begin
+        @test refused(() -> rate_ltl(-1.0, 8.0, 250.0), "rate_ltl: `q` must be finite and non-negative (got -1.0)")
+        @test refused(() -> rate_ltl(NaN, 8.0, 250.0), "rate_ltl: `q` must be")
+        @test refused(() -> rate_ltl(Inf, 8.0, 250.0), "rate_ltl: `q` must be")
+        @test refused(() -> rate_ltl(missing, 8.0, 250.0), "rate_ltl: `q` must be")
+        @test refused(() -> rate_ltl([0.5, -1.0], 8.0, 250.0), "(got -1.0)")
+        @test rate_ltl(0.0, 8.0, 250.0) == rate_ltl(0.075, 8.0, 250.0)            # a weight of 0 is clamped, by design
+        @test refused(() -> rate_ltl(0.5, -8.0, 250.0), "rate_ltl: `s` must be finite and positive (got -8.0)")
+        @test refused(() -> rate_ltl(0.5, 0.0, 250.0), "rate_ltl: `s` must be finite and positive")
+        @test refused(() -> rate_ltl(0.5, Inf, 250.0), "rate_ltl: `s` must be")
+        @test refused(() -> rate_ltl(0.5, NaN, 250.0), "rate_ltl: `s` must be")
+        @test rate_ltl(0.5, 1e-6, 250.0) == Inf                                    # the nearest valid density: over the cube
+        @test refused(() -> rate_ltl(0.5, 8.0, -250.0), "rate_ltl: `d` must be non-negative (got -250.0)")
+        @test refused(() -> rate_ltl(0.5, 8.0, NaN), "rate_ltl: `d` must be non-negative")
+        @test rate_ltl(0.5, 8.0, 0.0) == rate_ltl(0.5, 8.0, 37.0)                  # a distance of 0 is clamped, by design
+        @test rate_ltl(0.5, 8.0, Inf) == Inf                                       # beyond 3354 mi: reported Inf
+        @test rate_ltl(6.0, 8.0, 250.0) == Inf && rate_ltl(5.0, 1.0, 250.0) == Inf   # over 5 ton; over the cube
+        @test refused(() -> rate_ltl(0.5, 8.0, 250.0; ppi = -104.2), "rate_ltl: `ppi` must be finite and positive (got -104.2)")
+        @test refused(() -> rate_ltl(0.5, 8.0, 250.0; ppi = 0.0), "rate_ltl: `ppi` must be")
+        @test isfinite(rate_ltl(0.5, 8.0, 250.0; ppi = 1e-9))
+        @test refused(() -> rate_ltl([0.5, 1.0], 8.0, [250.0, 500.0, 800.0]),
+                      "rate_ltl: `q`, `s` and `d` must broadcast together (sizes (2,), (), (3,))")
+        @test size(rate_ltl([0.5 1.0 2.0], 8.0, [250.0, 500.0])) == (2, 3)         # what broadcasting admits still runs
+        @test refused(() -> rate_ltl(0.5, (s = 8.0,)), "rate_ltl: `sh` must have the fields `s` and `d`")
+        @test refused(() -> rate_ltl(0.5, DataFrame(s = [8.0])[1, :]), "rate_ltl: `sh` must have the fields `s` and `d`")
+        @test refused(() -> rate_ltl(0.5, (s = -8.0, d = 250.0)), "rate_ltl: `s` must be")   # the values: the scalar method's
+        @test rate_ltl(0.5, (s = 8.0, d = 250.0)) == rate_ltl(0.5, 8.0, 250.0)
+    end
+
+    @testset "qmax_ltl" begin
+        @test refused(() -> qmax_ltl(-1.0), "qmax_ltl: `s` must be finite and non-negative (got -1.0)")
+        @test refused(() -> qmax_ltl(NaN), "qmax_ltl: `s` must be")
+        @test refused(() -> qmax_ltl(Inf), "qmax_ltl: `s` must be")
+        @test refused(() -> qmax_ltl([8.0, -1.0]), "qmax_ltl: `s` must be")
+        @test qmax_ltl(0.0) == 0.0                                                 # a zero density: no LTL shipment
+        @test qmax_ltl([0.0, 40.0]) == [0.0, 5.0]
+    end
+
+    @testset "mincharge_tl" begin
+        @test refused(() -> mincharge_tl(; ppi = -102.7), "mincharge_tl: `ppi` must be finite and positive (got -102.7)")
+        @test refused(() -> mincharge_tl(; ppi = 0.0), "mincharge_tl: `ppi` must be")
+        @test refused(() -> mincharge_tl(; ppi = NaN), "mincharge_tl: `ppi` must be")
+        @test refused(() -> mincharge_tl(; ppi = Inf), "mincharge_tl: `ppi` must be")
+        @test mincharge_tl(; ppi = 1e-9) == (1e-9 / 102.7) * 45
+        @test mincharge_tl() == 45.0
+        @test refused(() -> mincharge_tl((r = 2.0,)), "mincharge_tl: `tr` must have the field `ppi`")
+        @test refused(() -> mincharge_tl((ppi = -1.0,)), "mincharge_tl: `ppi` must be")
+        @test mincharge_tl((ppi = 131.0,)) == mincharge_tl(; ppi = 131.0)
+    end
+
+    @testset "mincharge_ltl" begin
+        # a negative distance is refused in B10's test above; the old message of d > 3354 keeps its text and type
+        @test refused(() -> mincharge_ltl(-1e-12), "mincharge_ltl: `d` must be non-negative")
+        @test refused(() -> mincharge_ltl(NaN), "mincharge_ltl: `d` must be non-negative (got NaN)")
+        @test refused(() -> mincharge_ltl(250.0; ppi = -104.2), "mincharge_ltl: `ppi` must be finite and positive (got -104.2)")
+        @test refused(() -> mincharge_ltl(250.0; ppi = 0.0), "mincharge_ltl: `ppi` must be")
+        @test errmsg(() -> mincharge_ltl(3355.0)) == "LTL minimum charge not defined for d > 3354 miles"
+        @test errmsg(() -> mincharge_ltl(Inf)) == "LTL minimum charge not defined for d > 3354 miles"
+        @test mincharge_ltl(0.0) == 0.0                                            # a zero distance: no minimum charge
+        @test mincharge_ltl(3354.0) == (104.2 / 104.2) * (45 + 3354.0^(28/19) / 1625)
+    end
+
+    @testset "charge_tl" begin
+        @test refused(() -> charge_tl([10.0, 30.0], 8.0, 500.0), "charge_tl: `q`, `s` and `d` must be numbers; for several shipments broadcast, `charge_tl.(q, s, d)`")
+        @test refused(() -> charge_tl(missing, 8.0, 500.0), "charge_tl: `q`, `s` and `d` must be numbers")
+        @test refused(() -> charge_tl(-30.0, 8.0, 500.0), "charge_tl: `q` must be finite and non-negative (got -30.0)")
+        @test refused(() -> charge_tl(-1e-3, 8.0, 500.0), "charge_tl: `q` must be finite and non-negative")
+        @test charge_tl(-1e-5, 8.0, 500.0) == 0.0                                  # within the zero tolerance: nothing
+        @test refused(() -> charge_tl(NaN, 8.0, 500.0), "charge_tl: `q` must be")
+        @test refused(() -> charge_tl(Inf, 8.0, 500.0), "charge_tl: `q` must be")
+        @test charge_tl(0.0, 8.0, 500.0) == 0.0
+        @test refused(() -> charge_tl(10.0, 0.0, 500.0), "charge_tl: `s` must be finite and positive")
+        @test refused(() -> charge_tl(10.0, -8.0, 500.0), "charge_tl: `s` must be finite and positive (got -8.0)")
+        @test refused(() -> charge_tl(10.0, NaN, 500.0), "charge_tl: `s` must be")
+        @test refused(() -> charge_tl(10.0, 8.0, -500.0), "charge_tl: `d` must be non-negative (got -500.0)")
+        @test refused(() -> charge_tl(10.0, 8.0, -1e-3), "charge_tl: `d` must be non-negative")
+        @test charge_tl(10.0, 8.0, -1e-5) < 0.0 + 1e-12                            # within the zero tolerance: no minimum charge
+        @test refused(() -> charge_tl(10.0, 8.0, NaN), "charge_tl: `d` must be non-negative")
+        @test charge_tl(10.0, 8.0, 0.0) == 0.0                                     # nowhere to ship: nothing
+        @test charge_tl(10.0, 8.0, Inf) == Inf                                     # a lane not allowed: reported Inf
+        @test refused(() -> charge_tl(10.0, 8.0, 500.0; r = -2.0), "charge_tl: `r` must be `nothing` or a finite, non-negative number (got -2.0)")
+        @test refused(() -> charge_tl(10.0, 8.0, 500.0; r = NaN), "charge_tl: `r` must be")
+        @test charge_tl(10.0, 8.0, 500.0; r = 0.0) == 45.0                         # a rate of 0: the minimum charge
+        @test charge_tl(10.0, 8.0, 500.0; r = nothing) == charge_tl(10.0, 8.0, 500.0) == 1000.0
+        @test refused(() -> charge_tl(10.0, 8.0, Inf; r = 0.0), "charge_tl: `r` and `d` cannot be zero and infinite together")
+        @test refused(() -> charge_tl(10.0, 8.0, 500.0; Kwt = 0.0), "charge_tl: `Kwt` and `Kcu` must be positive (got 0.0 and 2750.0)")
+        @test refused(() -> charge_tl(10.0, 8.0, 500.0; Kwt = -25.0), "charge_tl: `Kwt` and `Kcu` must be positive")
+        @test refused(() -> charge_tl(10.0, 8.0, 500.0; Kcu = NaN), "charge_tl: `Kwt` and `Kcu` must be positive")
+        @test refused(() -> charge_tl(10.0, 8.0, 500.0; Kwt = Inf, Kcu = Inf), "charge_tl: `Kwt` and `Kcu` cannot both be infinite")
+        @test charge_tl(10.0, 8.0, 500.0; Kwt = Inf) == charge_tl(10.0, 8.0, 500.0)    # the cube bounds the payload
+        @test charge_tl(10.0, 8.0, 500.0; Kcu = Inf) == charge_tl(10.0, 8.0, 500.0)    # the weight bounds it
+        @test refused(() -> charge_tl(10.0, 8.0, 500.0; ppi = -102.7), "charge_tl: `ppi` must be finite and positive (got -102.7)")
+        @test refused(() -> charge_tl(10.0, 8.0, 500.0; ppi = 0.0), "charge_tl: `ppi` must be")
+        @test charge_tl(10.0, 8.0, 500.0; ppi = 1e-9) == max(1 * (2.00 * 1e-9 / 102.7 * 500.0), (1e-9 / 102.7) * 45)
+        # the struct form: the fields; the values are the shipment form's
+        @test refused(() -> charge_tl(10.0, (s = 8.0,), tr0), "charge_tl: `sh` must have the fields `s` and `d`")
+        @test refused(() -> charge_tl(10.0, sh0, (Kwt = 25.0, Kcu = 2750.0, ppi = 131.0)),
+                      "charge_tl: `tr` must have the fields `r`, `Kwt`, `Kcu` and `ppi` (missing `r`)")
+        @test refused(() -> charge_tl(10.0, sh0, merge(tr0, (Kwt = 0.0,))), "charge_tl: `Kwt` and `Kcu` must be positive")
+        @test charge_tl(6.0, sh0, tr0) == charge_tl(6.0, sh0.s, sh0.d; r = tr0.r, Kwt = 25.0, Kcu = 2750.0, ppi = 131.0)
+        # one truckload
+        @test refused(() -> charge_tl(-100.0, (r = 2.0, ppi = 102.7)), "charge_tl: `d` must be non-negative (got -100.0)")
+        @test refused(() -> charge_tl(NaN, (r = 2.0, ppi = 102.7)), "charge_tl: `d` must be non-negative")
+        @test refused(() -> charge_tl(-0.0001, (r = 2.0, ppi = 102.7)), "charge_tl: `d` must be non-negative")   # strict: no zero rule here
+        @test charge_tl(0.0, (r = 2.0, ppi = 102.7)) == 45.0                       # a zero distance pays the minimum
+        @test charge_tl(Inf, (r = 2.0, ppi = 102.7)) == Inf
+        @test refused(() -> charge_tl(100.0, (r = 2.00,)), "charge_tl: `tr` must have the field `ppi`")
+        @test refused(() -> charge_tl(100.0, (r = -2.0, ppi = 102.7)), "charge_tl: `tr.r` must be `nothing` or a finite, non-negative number (got -2.0)")
+        @test refused(() -> charge_tl(100.0, (r = NaN, ppi = 102.7)), "charge_tl: `tr.r` must be")
+        @test refused(() -> charge_tl(100.0, (r = 2.0, ppi = -102.7)), "charge_tl: `tr.ppi` must be finite and positive (got -102.7)")
+        @test refused(() -> charge_tl(Inf, (r = 0.0, ppi = 102.7)), "charge_tl: `tr.r` and `d` cannot be zero and infinite together")
+        @test charge_tl(100.0, (r = nothing, ppi = 102.7)) == 200.0
+        # the internal caller: minTLC's TL branch charges through the unchecked body, its result unchanged
+        @test Logjam._charge_tl(6.0, sh0.s, sh0.d; r = tr0.r, Kwt = 25.0, Kcu = 2750.0, ppi = 131.0) ===
+              charge_tl(6.0, sh0, tr0)
+    end
+
+    @testset "charge_ltl" begin
+        @test refused(() -> charge_ltl([0.5, 1.0], 8.0, 250.0), "charge_ltl: `q`, `s` and `d` must be numbers; for several shipments broadcast, `charge_ltl.(q, s, d)`")
+        @test refused(() -> charge_ltl(-1.0, 8.0, 250.0), "charge_ltl: `q` must be finite and non-negative (got -1.0)")
+        @test refused(() -> charge_ltl(-1e-3, 8.0, 250.0), "charge_ltl: `q` must be")
+        @test charge_ltl(-1e-5, 8.0, 250.0) == 0.0
+        @test refused(() -> charge_ltl(NaN, 8.0, 250.0), "charge_ltl: `q` must be")
+        @test refused(() -> charge_ltl(Inf, 8.0, 250.0), "charge_ltl: `q` must be")
+        @test charge_ltl(0.0, 8.0, 250.0) == 0.0
+        @test charge_ltl(6.0, 8.0, 250.0) == Inf && charge_ltl(0.5, 1.0, 250.0) == Inf   # outside the estimate
+        @test refused(() -> charge_ltl(0.5, -8.0, 250.0), "charge_ltl: `s` must be finite and positive (got -8.0)")
+        @test refused(() -> charge_ltl(0.5, 0.0, 250.0), "charge_ltl: `s` must be")
+        @test refused(() -> charge_ltl(0.5, Inf, 250.0), "charge_ltl: `s` must be")
+        @test refused(() -> charge_ltl(0.5, 8.0, -250.0), "charge_ltl: `d` must be non-negative (got -250.0)")
+        @test refused(() -> charge_ltl(0.5, 8.0, -1e-3), "charge_ltl: `d` must be non-negative")
+        @test charge_ltl(0.5, 8.0, -1e-5) isa Float64                              # within the zero tolerance: accepted
+        @test refused(() -> charge_ltl(0.5, 8.0, NaN), "charge_ltl: `d` must be non-negative")
+        @test charge_ltl(0.5, 8.0, 0.0) == 0.0
+        @test charge_ltl(0.5, 8.0, Inf) == Inf && charge_ltl(0.5, 8.0, 3355.0) == Inf   # beyond the range: reported Inf
+        @test refused(() -> charge_ltl(0.5, 8.0, 250.0; ppi = -104.2), "charge_ltl: `ppi` must be finite and positive (got -104.2)")
+        @test refused(() -> charge_ltl(0.5, 8.0, 250.0; ppi = 0.0), "charge_ltl: `ppi` must be")
+        @test refused(() -> charge_ltl(0.5, (s = 8.0,)), "charge_ltl: `sh` must have the fields `s` and `d`")
+        @test refused(() -> charge_ltl(0.5, (s = 8.0, d = -250.0)), "charge_ltl: `d` must be non-negative")
+        @test charge_ltl(0.5, (s = 8.0, d = 250.0)) == charge_ltl(0.5, 8.0, 250.0)
+        # the internal callers: rate_ltl and mincharge_ltl through their unchecked bodies, results bit for bit
+        @test Logjam._charge_ltl(0.5, 8.0, 250.0; ppi = 177.4) === charge_ltl(0.5, 8.0, 250.0; ppi = 177.4)
+        @test Logjam._rate_ltl(0.5, 8.0, 250.0) === rate_ltl(0.5, 8.0, 250.0)
+        @test Logjam._mincharge_ltl(250.0) === mincharge_ltl(250.0)
+        @test Logjam._mincharge_tl(131.0) === mincharge_tl(; ppi = 131.0)
+        @test Logjam._qmax_ltl(8.0) === qmax_ltl(8.0)
+    end
+
+    @testset "maxpayld" begin
+        @test refused(() -> maxpayld(-8.0), "maxpayld: `s` must be finite and non-negative (got -8.0)")
+        @test refused(() -> maxpayld(NaN), "maxpayld: `s` must be")
+        @test refused(() -> maxpayld(Inf), "maxpayld: `s` must be")
+        @test refused(() -> maxpayld([8.0, -1.0]), "maxpayld: `s` must be")
+        @test maxpayld(0.0) == 0.0                                                  # a zero density: no payload
+        @test refused(() -> maxpayld(8.0; Kwt = -25.0), "maxpayld: `Kwt` and `Kcu` must be positive (got -25.0 and 2750.0)")
+        @test refused(() -> maxpayld(8.0; Kwt = 0.0), "maxpayld: `Kwt` and `Kcu` must be positive")
+        @test refused(() -> maxpayld(8.0; Kcu = [2750.0, NaN]), "maxpayld: `Kwt` and `Kcu` must be positive (got 25.0 and NaN)")
+        @test maxpayld(8.0; Kwt = Inf) == 8.0 * 2750.0 / 2000                      # an infinite capacity: no limit there
+        @test maxpayld(8.0; Kwt = Inf, Kcu = Inf) == Inf                           # both: an infinite payload
+        @test refused(() -> maxpayld([8.0, 10.0]; Kwt = [25.0, 24.0, 20.0]),
+                      "maxpayld: `s`, `Kwt` and `Kcu` must broadcast together (sizes (2,), (3,), ())")
+        @test maxpayld([8.0, 10.0]; Kwt = [25.0, 24.0]) == [11.0, 13.75]
+        @test refused(() -> maxpayld((r = 2.0,), tr0), "maxpayld: `sh` must have the field `s`, and `tr` the fields `Kwt` and `Kcu`")
+        @test refused(() -> maxpayld((s = 8.0,), (r = 2.0,)), "maxpayld: `sh` must have the field `s`, and `tr` the fields `Kwt` and `Kcu`")
+        @test maxpayld((s = 8.0,), (Kwt = 25, Kcu = 2750)) == 11.0                 # r and ppi are not required
+        @test refused(() -> maxpayld(8.0, (Kwt = 25,)), "maxpayld: `tr` must have the fields `Kwt` and `Kcu`")
+        @test refused(() -> maxpayld([8.0, 10.0], (Kwt = 25,)), "maxpayld: `tr` must have the fields `Kwt` and `Kcu`")
+        @test refused(() -> maxpayld(DataFrame(s = [8.0]), (Kcu = 2750,)), "maxpayld: `tr` must have the fields `Kwt` and `Kcu`")
+        @test refused(() -> maxpayld(DataFrame(x = [8.0]), (Kwt = 25, Kcu = 2750)), "maxpayld: `sh` must have the column `s`")
+        @test refused(() -> maxpayld([8.0, -10.0], (Kwt = 25, Kcu = 2750)), "maxpayld: `s` must be finite and non-negative (got -10.0)")
+        @test refused(() -> maxpayld(DataFrame(s = [8.0, NaN]), (Kwt = 25, Kcu = 2750)), "maxpayld: `s` must be")
+        @test refused(() -> maxpayld([8.0], (Kwt = 0, Kcu = 2750)), "maxpayld: `Kwt` and `Kcu` must be positive")
+        @test refused(() -> maxpayld(8.0, (Kwt = -25, Kcu = 2750)), "maxpayld: `Kwt` and `Kcu` must be positive")
+        @test maxpayld([0.0, 8.0], (Kwt = 25, Kcu = 2750)) == [0.0, 11.0]
+        @test Logjam._maxpayld(8.0; Kwt = 25.0, Kcu = 2750.0) === maxpayld(8.0)
+    end
+
+    @testset "totlogcost" begin
+        @test refused(() -> totlogcost(NaN, 450.0, 100.0, 0.5, 1000.0, 0.25), "totlogcost: `q` must be a finite number (got NaN)")
+        @test refused(() -> totlogcost(Inf, 450.0, 100.0, 0.5, 1000.0, 0.25), "totlogcost: `q` must be a finite number")
+        @test totlogcost(-1.0, 100.0, 100.0, 0.5, 1000.0, 0.25) == Inf            # G5: a negative size keeps its Inf (test above)
+        @test totlogcost(-1.0, 0.0, 100.0, 0.5, 1000.0, 0.25) == 0.0              # ... and 0.0 where nothing is paid
+        @test refused(() -> totlogcost(5.0, -450.0, 100.0, 0.5, 1000.0, 0.25), "totlogcost: `c` must be non-negative (got -450.0)")
+        @test refused(() -> totlogcost(5.0, NaN, 100.0, 0.5, 1000.0, 0.25), "totlogcost: `c` must be non-negative")
+        @test totlogcost(5.0, -1e-17, 100.0, 0.5, 1000.0, 0.25) == totlogcost(5.0, 0.0, 100.0, 0.5, 1000.0, 0.25)   # inside the band read as 0
+        @test refused(() -> totlogcost(5.0, -1e-15, 100.0, 0.5, 1000.0, 0.25), "totlogcost: `c` must be non-negative")
+        @test totlogcost(5.0, Inf, 100.0, 0.5, 1000.0, 0.25) == Inf               # no feasible charge: reported Inf
+        @test refused(() -> totlogcost(5.0, Inf, 0.0, 0.5, 1000.0, 0.25), "totlogcost: `c` and `f` cannot be infinite and zero together")
+        @test refused(() -> totlogcost([5.0, 6.0], [450.0, Inf], [100.0, 0.0], 0.5, 1000.0, 0.25), "cannot be infinite and zero together")
+        @test refused(() -> totlogcost(5.0, 450.0, -100.0, 0.5, 1000.0, 0.25), "totlogcost: `f` must be finite and non-negative (got -100.0)")
+        @test refused(() -> totlogcost(5.0, 450.0, Inf, 0.5, 1000.0, 0.25), "totlogcost: `f` must be")
+        @test totlogcost(5.0, 450.0, 0.0, 0.5, 1000.0, 0.25) == 0.5 * 1000.0 * 0.25 * 5.0   # no demand: inventory only
+        @test refused(() -> totlogcost(5.0, 450.0, 100.0, -0.5, 1000.0, 0.25), "totlogcost: `a` must be finite and non-negative (got -0.5)")
+        @test refused(() -> totlogcost(5.0, 450.0, 100.0, 0.5, -1000.0, 0.25), "totlogcost: `v` must be finite and non-negative (got -1000.0)")
+        @test refused(() -> totlogcost(5.0, 450.0, 100.0, 0.5, 1000.0, NaN), "totlogcost: `h` must be")
+        @test totlogcost(5.0, 450.0, 100.0, 0.0, 0.0, 0.0) == 9000.0              # a zero inventory cost is valid
+        @test refused(() -> totlogcost([1.0, 5.0], 450.0, [100.0, 200.0, 300.0], 0.5, 1000.0, 0.25),
+                      "totlogcost: `q`, `c`, `f`, `a`, `v` and `h` must broadcast together")
+        @test totlogcost(5.0, 450.0, 100.0, 0.5, 1000.0, 0.25) == 9625.0          # the ordinary call is unchanged
+        # params
+        @test refused(() -> totlogcost(5.0, 450.0, (a = 0.5, v = 1000.0, h = 0.25)),
+                      "totlogcost: `params` must have the field `f`, and `avh` or `a`, `v` and `h`")
+        @test refused(() -> totlogcost(5.0, 450.0, (f = 100.0, a = 0.5)), "totlogcost: `params` must have the field `f`")
+        @test refused(() -> totlogcost(5.0, 450.0, (f = 100.0, avh = -125.0)), "totlogcost: `params.avh` must be finite and non-negative (got -125.0)")
+        @test refused(() -> totlogcost(5.0, 450.0, (f = 100.0, avh = NaN)), "totlogcost: `params.avh` must be")
+        @test refused(() -> totlogcost(NaN, 450.0, (f = 100.0, avh = 125.0)), "totlogcost: `q` must be a finite number")
+        @test refused(() -> totlogcost(5.0, -450.0, (f = 100.0, avh = 125.0)), "totlogcost: `c` must be non-negative")
+        @test refused(() -> totlogcost(5.0, Inf, (f = 0.0, avh = 125.0)), "cannot be infinite and zero together")
+        @test totlogcost(5.0, 450.0, (f = 100.0, avh = 125.0)) == 9625.0          # a row with avh needs no a, v, h
+        @test totlogcost(5.0, 450.0, (f = 100.0, avh = missing, a = 0.5, v = 1000.0, h = 0.25)) == 9625.0   # a missing avh falls back
+        @test refused(() -> totlogcost(5.0, 450.0, (f = 100.0, avh = missing)), "totlogcost: `params` must have the field `f`")
+        # the internal caller: minTLC's body, through the unchecked bodies, its result on the pinned instance above
+        @test Logjam._totlogcost(5.0, 450.0, 100.0, 0.5, 1000.0, 0.25) === 9625.0
+        @test Logjam._totlogcost(5.0, 450.0, (f = 100.0, avh = 125.0)) === 9625.0
+    end
+
+    @testset "aggshmt" begin
+        @test refused(() -> aggshmt(DataFrame(f = Float64[], s = Float64[])), "aggshmt: `df` must have at least one row")
+        @test refused(() -> aggshmt(DataFrame(s = [8.0])), "aggshmt: `df` must have a column `f` or `q`")
+        @test refused(() -> aggshmt(DataFrame(f = [-1.0, 5.0], s = [8.0, 10.0])), "aggshmt: `df.f` must hold finite, non-negative numbers")
+        @test refused(() -> aggshmt(DataFrame(f = [NaN, 5.0], s = [8.0, 10.0])), "aggshmt: `df.f` must hold")
+        @test refused(() -> aggshmt(DataFrame(f = [missing, 5.0], s = [8.0, 10.0])), "aggshmt: `df.f` must hold")
+        @test refused(() -> aggshmt(DataFrame(q = [-1.0, 5.0], s = [8.0, 10.0])), "aggshmt: `df.q` must hold finite, non-negative numbers")
+        @test refused(() -> aggshmt(DataFrame(f = [0.0, 0.0], s = [8.0, 10.0])), "aggshmt: `df.f` must not be all zero")
+        @test aggshmt(DataFrame(f = [0.0, 5.0], s = [8.0, 10.0])).s == 10.0         # a zero weight among others is valid
+        @test refused(() -> aggshmt(DataFrame(f = [100.0, 200.0], s = [0.0, 10.0])), "aggshmt: `df.s` must hold finite, positive numbers")
+        @test refused(() -> aggshmt(DataFrame(f = [100.0, 200.0], s = [-8.0, 10.0])), "aggshmt: `df.s` must hold")
+        @test refused(() -> aggshmt(DataFrame(f = [100.0, 200.0], v = [-1.0, 10.0])), "aggshmt: `df.v` must hold finite, non-negative numbers")
+        @test refused(() -> aggshmt(DataFrame(f = [100.0, 200.0], h = [0.1, NaN])), "aggshmt: `df.h` must hold")
+        @test refused(() -> aggshmt(DataFrame(f = [100.0, 200.0], a = [0.5, -0.5])), "aggshmt: `df.a` must hold")
+        @test aggshmt(DataFrame(f = [100.0, 200.0], v = [0.0, 10.0])).v == 200 / 300 * 10.0   # a zero value is valid
+        @test aggshmt(DataFrame(f = [100.0, 200.0])).f == 300.0                     # s, v, h, a are optional
+        @test aggshmt(DataFrame(f = [100.0, 200.0], d = [500.0, 800.0], tag = ["x", "y"])).d == 500.0   # the first row's other fields
+    end
+
+    @testset "minTLC" begin
+        @test refused(() -> minTLC((s = 4.0, d = 100.0), tr0, 177.4), "minTLC: `sh` must have the field `f`")
+        @test refused(() -> minTLC((f = 1.0, d = 100.0), tr0, 177.4), "minTLC: `sh` must have the field `s`")
+        @test refused(() -> minTLC((f = 1.0, s = 4.0), tr0, 177.4), "minTLC: `sh` must have the field `d`")
+        @test refused(() -> minTLC((f = 1.0, s = 4.0, d = 100.0, a = 1.0), tr0, 177.4), "minTLC: `sh` must have the field `avh`, or the fields `a`, `v` and `h`")
+        @test minTLC((x = 1,)) == (qᵒ = nothing, TLCᵒ = Inf, isLTL = false)         # the degenerate mode reads no field of sh
+        @test refused(() -> minTLC(merge(sh0, (d = -532.0,)), tr0, 177.4), "minTLC: `sh.d` must be non-negative (got -532.0)")
+        @test refused(() -> minTLC(merge(sh0, (d = -1e-3,)), tr0, 177.4), "minTLC: `sh.d` must be non-negative")
+        @test minTLC(merge(sh0, (d = -1e-5,)), tr0, 177.4) == (qᵒ = 0.0, TLCᵒ = 0.0, isLTL = false)   # within the zero tolerance
+        @test refused(() -> minTLC(merge(sh0, (d = NaN,)), tr0, 177.4), "minTLC: `sh.d` must be non-negative")
+        @test minTLC(merge(sh0, (d = 0.0,)), tr0, 177.4) == (qᵒ = 0.0, TLCᵒ = 0.0, isLTL = false)
+        @test minTLC(merge(sh0, (d = Inf,)); tr = tr0).TLCᵒ == Inf                  # a lane not allowed: no finite cost
+        @test minTLC(merge(sh0, (d = Inf,)), tr0, 177.4) == (qᵒ = maxpayld(sh0, tr0), TLCᵒ = Inf, isLTL = false)   # LTL left out
+        @test minTLC(merge(sh0, (d = Inf,)); ppi_ltl = 177.4) == (qᵒ = nothing, TLCᵒ = Inf, isLTL = false)
+        @test refused(() -> minTLC(merge(sh0, (f = -20.0,)), tr0, 177.4), "minTLC: `sh.f` must be finite and non-negative (got -20.0)")
+        @test refused(() -> minTLC(merge(sh0, (f = NaN,)); ppi_ltl = 177.4), "minTLC: `sh.f` must be")
+        @test minTLC(merge(sh0, (f = 0.0,)); tr = tr0).qᵒ == 0.0                     # no demand: nothing to size
+        @test refused(() -> minTLC(merge(sh0, (s = 0.0,)), tr0, 177.4), "minTLC: `sh.s` must be finite and positive (got 0.0)")
+        @test refused(() -> minTLC(merge(sh0, (s = -4.0,)); tr = tr0), "minTLC: `sh.s` must be")
+        @test minTLC(merge(sh0, (s = 0.2,)), tr0, 177.4).isLTL == false             # a density with no LTL size: LTL left out
+        @test refused(() -> minTLC(merge(sh0, (h = -0.3,)), tr0, 177.4), "minTLC: `sh.h` must be finite and non-negative (got -0.3)")
+        @test refused(() -> minTLC(merge(sh0, (a = -1.0,)); tr = tr0), "minTLC: `sh.a` must be")
+        @test refused(() -> minTLC(merge(sh0, (v = NaN,)); tr = tr0), "minTLC: `sh.v` must be")
+        @test refused(() -> minTLC((f = 20.0, s = 4.0, d = 100.0, avh = -1.0); tr = tr0), "minTLC: `sh.avh` must be")
+        zero_avh = merge(sh0, (a = 0.0, v = 0.0, h = 0.0))
+        @test minTLC(zero_avh; tr = tr0).qᵒ == maxpayld(zero_avh, tr0)             # a·v·h = 0: no inventory cost, a full payload
+        @test refused(() -> minTLC(merge(zero_avh, (f = 0.0,)); tr = tr0), "minTLC: `sh.f` and `a·v·h` cannot both be zero when a carrier `tr` is given")
+        @test refused(() -> minTLC(merge(sh0, (d = Inf, f = 0.0)); tr = tr0), "minTLC: an infinite `sh.d` cannot be combined with `sh.f = 0` or `tr.r = 0`")
+        @test refused(() -> minTLC(merge(sh0, (d = Inf,)); tr = merge(tr0, (r = 0.0,))), "minTLC: an infinite `sh.d` cannot be combined")
+        @test refused(() -> minTLC(sh0, (Kwt = 25.0, Kcu = 2750.0, ppi = 131.0), 177.4), "minTLC: `tr` must have the fields `r`, `Kwt`, `Kcu` and `ppi`, with `r` a number")
+        @test refused(() -> minTLC(sh0, merge(tr0, (r = nothing,)), 177.4), "minTLC: `tr` must have the fields `r`, `Kwt`, `Kcu` and `ppi`, with `r` a number")
+        @test refused(() -> minTLC(sh0, merge(tr0, (r = -2.0,)), 177.4), "minTLC: `tr.r` must be finite and non-negative (got -2.0)")
+        @test refused(() -> minTLC(sh0, merge(tr0, (Kwt = 0.0,)), 177.4), "minTLC: `tr.Kwt` and `tr.Kcu` must be positive and not both infinite")
+        @test refused(() -> minTLC(sh0, merge(tr0, (Kwt = Inf, Kcu = Inf)), 177.4), "minTLC: `tr.Kwt` and `tr.Kcu` must be positive and not both infinite")
+        @test minTLC(sh0, merge(tr0, (Kwt = Inf,)), 177.4).qᵒ > 0                     # one infinite: no limit in that dimension
+        @test refused(() -> minTLC(sh0, merge(tr0, (ppi = -131.0,)), 177.4), "minTLC: `tr.ppi` must be finite and positive (got -131.0)")
+        @test refused(() -> minTLC(sh0, tr0, -177.4), "minTLC: `ppi_ltl` must be finite and positive (got -177.4)")
+        @test refused(() -> minTLC(sh0; ppi_ltl = 0.0), "minTLC: `ppi_ltl` must be")
+        @test minTLC(sh0; ppi_ltl = 1e-9).isLTL == true                              # the nearest valid index selects LTL
+        # the conditions v0.3.2 already checked keep their type
+        @test_throws ArgumentError minTLC(sh0, tr0, 177.4; tr = tr0)
+        @test_throws ArgumentError minTLC(sh0, tr0, 177.4; ppi_ltl = 177.4)
+        # beyond the range: kept meanings
+        far = merge(sh0, (d = 4000.0,))
+        @test minTLC(far; ppi_ltl = 177.4) == (qᵒ = nothing, TLCᵒ = Inf, isLTL = false)
+        @test minTLC(far, tr0, 177.4) == minTLC(far; tr = tr0)
+        # the table form: columns, then rows, named
+        tab = DataFrame(f = [20.0, 80.0], s = [40/9, 32.16], a = 1.0, v = [85_000.0, 5000.0], h = 0.3, d = 532.0)
+        @test refused(() -> minTLC(select(tab, Not(:s)), tr0, 177.4), "minTLC: `sh` must have the column `s`")
+        @test refused(() -> minTLC(select(tab, Not(:a, :v, :h)), tr0, 177.4), "minTLC: row 1: `sh` must have the field `avh`")
+        bad = copy(tab); bad.s[2] = 0.0
+        @test refused(() -> minTLC(bad, tr0, 177.4), "minTLC: row 2: `sh.s` must be finite and positive (got 0.0)")
+        bad = vcat(tab, DataFrame(f = 5.0, s = 4.0, a = 1.0, v = 100.0, h = 0.3, d = -1.0))
+        @test refused(() -> minTLC(bad, tr0, 177.4), "minTLC: row 3: `sh.d` must be non-negative (got -1.0)")
+        @test refused(() -> minTLC(tab, merge(tr0, (Kwt = 0.0,)), 177.4), "minTLC: `tr.Kwt` and `tr.Kcu` must be positive")
+        # the internal caller: the row body is the table form's, row by row, on the pinned instances of the doctests
+        res = minTLC(tab, tr0, 177.4)
+        @test [Logjam._minTLC(row, tr0, 177.4) for row in eachrow(tab)] == [(qᵒ = r.qᵒ, TLCᵒ = r.TLCᵒ, isLTL = r.isLTL) for r in eachrow(res)]
+        r1 = minTLC(sh0, tr0, 177.4)
+        @test (round(r1.qᵒ; digits = 4), round(r1.TLCᵒ; digits = 2), r1.isLTL) == (1.9024, 28536.25, false)
+        r2 = minTLC(merge(sh0, (v = 85_000.0,)); tr = tr0, ppi_ltl = 177.4)
+        @test (round(r2.qᵒ; digits = 4), round(r2.TLCᵒ; digits = 2), r2.isLTL) == (0.2735, 47801.01, true)
+        @test Logjam._minTLC(merge(sh0, (v = 85_000.0,)), tr0, 177.4) === r2
     end
 end
