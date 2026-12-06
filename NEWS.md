@@ -248,6 +248,9 @@ Unchanged, and pinned in the tests for a later release: `aligntext` on three or 
   tests that passed an input now refused are changed to expect the refusal (`mincharge_ltl(-1)`, `dists` with `NaN`
   and `Inf` rows, whose bit identity moves to `_dists`, the `x2ln` and `tracepath` `BoundsError`s, and the routing
   pin above), and `totlogcost(-1.0, ...) == Inf` is kept.
+- **The course's scripts.** The 19 lecture scripts that load Logjam, each run in three fresh processes on each
+  version, print on v0.3.3 what they print on v0.3.2, except the `# Arguments` text five of them print from the
+  docstrings above; none runs more than 4% slower than on v0.3.2, cold or warm (the median of the three).
 - **`docs/src/index.md`:** the manual's text no longer names lectures, code blocks or example numbers; its examples
   keep their data.
 
