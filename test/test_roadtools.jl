@@ -1824,6 +1824,12 @@ end
     # cropnetwork-6
     @test_throws ErrorException("cropnetwork: node IDs must be unique; got 2 twice.") crp(nodes_dup, links, [-90.0, -70.0], [30.0, 40.0])
     @test isequal(crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]), (4, 3, [1, 2, 3, 4], [1, 2, 1]))
+    # cropnetwork-6out: a duplicate ID outside the box is cropped away; the value is v0.3.2's
+    nodesD = DataFrame(IDX = [1, 2, 3, 9, 9], LON = [0.0, 1.0, 2.0, 50.0, 51.0], LAT = [0.0, 0.5, 0.0, 50.0, 50.0])
+    linksD = DataFrame(SRC = [1, 2], DST = [2, 3], DIST = [1.0, 1.0])
+    let r = cropnetwork(nodesD, linksD, [0.0, 2.0], [-1.0, 1.0])
+        @test isequal((r[1].IDX, r[2].SRC, r[2].DST), ([1, 2, 3], [1, 2], [2, 3]))
+    end
     # cropnetwork-7
     @test_throws ErrorException("cropnetwork: `x_col` names no column of `nodes`; got 9.") crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]; x_col = 9)
     @test isequal(crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]; x_col = 2), (4, 3, [1, 2, 3, 4], [1, 2, 1]))
@@ -1847,13 +1853,13 @@ end
     @test isequal(shortestpaths(g4, wd, 0), (Matrix{Float64}(undef, 0, 0), Vector{Int64}[]))
     # shortestpaths-7
     @test_throws ArgumentError("shortestpaths: arc weights must be non-negative; got -2.0 on the arc 3 to 4.") shortestpaths(g4, wneg, 4)
-    @test !isempty(repr(shortestpaths(g4, wd, 4)))     # v0.3.2 raised on this input
+    @test isequal(shortestpaths(g4, wd, 4), ([0.0 1.0 3.0 6.0; 0.0 0.0 2.0 5.0; 0.0 0.0 0.0 3.0; 0.0 0.0 0.0 0.0], [[0, 1, 2, 3], [2, 0, 2, 3], [2, 3, 0, 3], [2, 3, 4, 0]]))
     # shortestpaths-7adj
     @test_throws ArgumentError("shortestpaths: arc weights must be non-negative; got -2.0 on the arc 4 to 3.") shortestpaths(g4, wneg', 4)
-    @test !isempty(repr(shortestpaths(g4, wd', 4)))     # v0.3.2 raised on this input
+    @test isequal(shortestpaths(g4, wd', 4), ([0.0 0.0 0.0 0.0; 1.0 0.0 0.0 0.0; 3.0 2.0 0.0 0.0; 6.0 5.0 3.0 0.0], [[0, 1, 2, 3], [2, 0, 2, 3], [2, 3, 0, 3], [2, 3, 4, 0]]))
     # shortestpaths-7dense
     @test_throws ArgumentError("shortestpaths: arc weights must be non-negative; got -2.0 on the arc 3 to 4.") shortestpaths(g4, Matrix(wneg), 4)
-    @test !isempty(repr(shortestpaths(g4, Matrix(wd), 4)))     # v0.3.2 raised on this input
+    @test isequal(shortestpaths(g4, Matrix(wd), 4), ([0.0 1.0 3.0 6.0; 0.0 0.0 2.0 5.0; 0.0 0.0 0.0 3.0; 0.0 0.0 0.0 0.0], [[0, 1, 2, 3], [2, 0, 2, 3], [2, 3, 0, 3], [2, 3, 4, 0]]))
     # tracepath-2
     @test_throws ArgumentError("tracepath: `dest` must be a node of `parents` (1 to 4); got 5.") tracepath([0, 1, 2, 3], 1, 5)
     @test isequal(tracepath([0, 1, 2, 3], 1, 4), [1, 2, 3, 4])

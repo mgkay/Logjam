@@ -1005,7 +1005,8 @@ then filters links to those connecting remaining nodes, and reindexes.
   A `NaN` is ignored, as a separator.
 - No coordinate is infinite. Refused with an error otherwise.
 - Latitudes are between -90 and 90. Refused with an error otherwise.
-- Node IDs in `nodes` are unique. Refused with an error otherwise.
+- Node IDs of the nodes inside the box are unique. Refused with an error otherwise; a duplicate ID outside the box
+  is cropped away.
 
 # Returns
 - Tuple of (cropped_nodes, cropped_links) with sequential node IDs.
@@ -1098,7 +1099,6 @@ function _checkcrop(nodes, links, cols, xexpand, yexpand, x, y)
         !(v isa Real) || -90 <= v <= 90 || isnan(v) ||
             error("cropnetwork: latitude must be between -90 and 90; got $v.")
     end
-    _checkunique(ErrorException, "cropnetwork", nodes[!, _colsym(nodes, node_col)])
     return nothing
 end
 
@@ -1110,6 +1110,9 @@ function _cropbox(nodes, links, box, c)
     lon, lat = nodes[!, c.x], nodes[!, c.y]
     inside = [(xmin <= lo <= xmax) && (ymin <= la <= ymax) for (lo, la) in zip(lon, lat)]
     nodes_sub = nodes[inside, :]
+
+    # the IDs of the nodes the crop keeps are unique (one outside the box is cropped away)
+    _checkunique(ErrorException, "cropnetwork", nodes_sub[!, c.node])
 
     # Get valid node IDs
     valid_ids = Set(nodes_sub[!, c.node])
