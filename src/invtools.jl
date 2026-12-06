@@ -12,6 +12,28 @@ _nonneg_whole(x) = x isa Real && isinteger(x) && x >= 0
 _pos_whole(x) = x isa Real && isinteger(x) && x >= 1
 _nonneg_finite(x) = x isa Real && isfinite(x) && x >= 0
 
+# The sum starts at e^-μ, which is a normal floating-point number only up to a limit of μ's type, 708.3964185322641
+# for a Float64 μ. Above it the first term underflows, losing bits and then becoming zero (above about 745), and every
+# later term carries its error, so the result is wrong without a sign: `poissoncdf(800, 800)` was 0.0, against about
+# 0.51. Against the same sum in BigFloat the relative error is within 6e-15 up to the limit, 3e-12 at 720, 3e-3 at 740
+# and 0.75 at 745. A μ whose e^-μ is not a floating-point number (a type with no smallest normal number) is not checked.
+_poisson_starts(μ) = (p = exp(-μ); !(p isa AbstractFloat) || p >= floatmin(p))
+
+# the largest μ of the floating-point type `T` whose e^-μ is normal, for the message (708.3964185322641 for Float64)
+function _poisson_mumax(T)
+    m = -log(floatmin(T))
+    while exp(-m) < floatmin(T)
+        m = prevfloat(m)
+    end
+    return m
+end
+
+# the refusal, in the name `fn` of the public method that refuses
+function _poisson_toolarge(fn, μ)
+    lim = _poisson_mumax(typeof(exp(-μ)))
+    error("$fn: `μ` must be at most $lim, above which e^-μ, the sum's first term, underflows; got $μ.")
+end
+
 # Lecture 6.2's @eq-poisson-lt; mu = r_a t_e. Lecture 6.2 defines it (Code block 9) and Lecture 6.3 repeats it (Code
 # block 16); this is that definition. Reproduces `POISSON.DIST(j, μ, TRUE)` of the ISE 453 F25 spreadsheet
 # `Inventory.xlsx`, sheets [BS Pois] and [RP Pois], column B. Its example is Lecture 6.2's Ex. 2.
@@ -34,6 +56,9 @@ factorial is ever formed.
 - A fractional `j` is read as its floor: `poissoncdf(2.5, μ)` is ``F(2; μ)``, which is the distribution function's
   own value at 2.5. Not checked: a stated meaning.
 - `μ` is a non-negative finite number. Refused with an error otherwise.
+- `μ` is at most 708.3964185322641, above which ``e^{-μ}``, the sum's first term, underflows: it loses precision and
+  then becomes zero (above about 745), and the sum with it. Refused with an error otherwise. That is the limit for a
+  `Float64` `μ`; another floating-point type has its own (87.33654 for a `Float32`).
 
 # Example
 Six demands a period and a lead time of 1/8 period, so `μ = 0.75`:
@@ -50,6 +75,7 @@ function poissoncdf(j, μ)
     (j isa Real && !isnan(j) && 0 <= j < Inf) ||
         error("poissoncdf: `j` must be a non-negative number; got $j.")
     _nonneg_finite(μ) || error("poissoncdf: `μ` must be a non-negative finite number; got $μ.")
+    _poisson_starts(μ) || _poisson_toolarge("poissoncdf", μ)
     return _poissoncdf(j, μ)
 end
 
@@ -83,7 +109,10 @@ hand, so ``π_0 = 1``, set directly.
 # Assumes
 - `qmax` is a non-negative whole number; `3.0` counts as 3. Refused with an error otherwise.
 - `μ` is a non-negative finite number. Refused with an error otherwise.
-- `qmax = 0` gives 1: with no stock every demand finds none. Not checked: a stated meaning.
+- With `qmax` at least 1, `μ` is at most 708.3964185322641, above which ``e^{-μ}``, the first term of
+  ``F(q_{\\max} - 1; μ)``, underflows and the sum loses its precision, as in `Logjam.poissoncdf`. Refused with an
+  error otherwise. That is the limit for a `Float64` `μ`; another floating-point type has its own.
+- `qmax = 0` gives 1: with no stock every demand finds none, whatever `μ`. Not checked: a stated meaning.
 - Far in the tail the result is `0` or `-2.2e-16`, as the formula gives in floating point when
   ``F(q_{\\max} - 1; μ)`` rounds to one or a unit in the last place above it. Not checked: a stated meaning.
 
@@ -102,6 +131,7 @@ julia> round(Logjam.pi0(3, 0.75); digits = 5)
 function pi0(qmax, μ)
     _nonneg_whole(qmax) || error("pi0: `qmax` must be a non-negative whole number; got $qmax.")
     _nonneg_finite(μ) || error("pi0: `μ` must be a non-negative finite number; got $μ.")
+    qmax == 0 || _poisson_starts(μ) || _poisson_toolarge("pi0", μ)
     return _pi0(qmax, μ)
 end
 
@@ -126,7 +156,10 @@ the expected units of ``q_{\\max}`` left after the demand during a lead time.
 # Assumes
 - `qmax` is a non-negative whole number; `3.0` counts as 3. Refused with an error otherwise.
 - `μ` is a non-negative finite number. Refused with an error otherwise.
-- `qmax = 0` gives `0.0`: nothing is on hand. Not checked: a stated meaning.
+- With `qmax` at least 1, `μ` is at most 708.3964185322641, above which ``e^{-μ}``, the first term of each
+  ``F(j; μ)``, underflows and the sum loses its precision, as in `Logjam.poissoncdf`. Refused with an error
+  otherwise. That is the limit for a `Float64` `μ`; another floating-point type has its own.
+- `qmax = 0` gives `0.0`: nothing is on hand, whatever `μ`. Not checked: a stated meaning.
 
 # Example
 A lead-time mean of 0.75 and a maximum of 3 units:
@@ -143,6 +176,7 @@ julia> round(Logjam.qbar(3, 0.75); digits = 5)
 function qbar(qmax, μ)
     _nonneg_whole(qmax) || error("qbar: `qmax` must be a non-negative whole number; got $qmax.")
     _nonneg_finite(μ) || error("qbar: `μ` must be a non-negative finite number; got $μ.")
+    qmax == 0 || _poisson_starts(μ) || _poisson_toolarge("qbar", μ)
     return _qbar(qmax, μ)
 end
 
@@ -174,6 +208,9 @@ At `qo = 1` it is base stock's at ``q_{\\max} = q_{\\min} + 1``, `Logjam.pi0(qmi
 - `qmin` is a non-negative whole number. Refused with an error otherwise; an order point below zero, which a
   backorder model could read, is not computed.
 - `μ` is a non-negative finite number. Refused with an error otherwise.
+- `μ` is at most 708.3964185322641, above which ``e^{-μ}``, the first term of each base-stock sum, underflows and the
+  sum loses its precision, as in `Logjam.poissoncdf`. Refused with an error otherwise. That is the limit for a
+  `Float64` `μ`; another floating-point type has its own.
 
 # Example
 Ordering 5 units at an order point of 2, with a lead-time mean of 0.75:
@@ -194,6 +231,7 @@ function pi0(qo, qmin, μ)
     _pos_whole(qo) || error("pi0: `qo` must be a positive whole number; got $qo.")
     _nonneg_whole(qmin) || error("pi0: `qmin` must be a non-negative whole number; got $qmin.")
     _nonneg_finite(μ) || error("pi0: `μ` must be a non-negative finite number; got $μ.")
+    _poisson_starts(μ) || _poisson_toolarge("pi0", μ)
     return sum(_pi0(qmin + ℓ, μ) for ℓ in 1:qo)/qo
 end
 
@@ -222,6 +260,9 @@ At `qo = 1` it is base stock's at ``q_{\\max} = q_{\\min} + 1``, `Logjam.qbar(qm
 - `qmin` is a non-negative whole number. Refused with an error otherwise; an order point below zero, which a
   backorder model could read, is not computed.
 - `μ` is a non-negative finite number. Refused with an error otherwise.
+- `μ` is at most 708.3964185322641, above which ``e^{-μ}``, the first term of each base-stock sum, underflows and the
+  sum loses its precision, as in `Logjam.poissoncdf`. Refused with an error otherwise. That is the limit for a
+  `Float64` `μ`; another floating-point type has its own.
 
 # Example
 Ordering 5 units at an order point of 2, with a lead-time mean of 0.75:
@@ -243,6 +284,7 @@ function qbar(qo, qmin, μ)
     _pos_whole(qo) || error("qbar: `qo` must be a positive whole number; got $qo.")
     _nonneg_whole(qmin) || error("qbar: `qmin` must be a non-negative whole number; got $qmin.")
     _nonneg_finite(μ) || error("qbar: `μ` must be a non-negative finite number; got $μ.")
+    _poisson_starts(μ) || _poisson_toolarge("qbar", μ)
     return sum(_qbar(qmin + ℓ, μ) for ℓ in 1:qo)/qo
 end
 

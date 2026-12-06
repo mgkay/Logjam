@@ -481,3 +481,44 @@ end
     @test_throws ErrorException("poissarr: `lmb` must hold at least one rate.") Logjam.poissarr(Float64[]; rng = Xoshiro(7))
     @test isequal(Logjam.poissarr([1.0]; rng = Xoshiro(7)), [0.25502536061038267])
 end
+
+# ==== The limit of the mean μ (found by the independent verifier, 2026-12-06): the sum starts at e^-μ, a normal
+# Float64 only up to -log(floatmin(Float64)) = 708.3964185322641, and v0.3.2 returned 0.0 for poissoncdf(800, 800)
+# (about 0.51). Every refusal by its whole message, and the nearest accepted input compared with the value v0.3.2
+# returned for it (measured on the v0.3.2 worktree) ====
+@testset "The mean's limit: the new refusals and their boundaries (test_invtools.jl)" begin
+    L = 708.3964185322641
+    @test L == -log(floatmin(Float64)) && exp(-L) >= floatmin(Float64) && exp(-nextfloat(L)) < floatmin(Float64)
+    # poissoncdf-4
+    @test_throws ErrorException("poissoncdf: `μ` must be at most 708.3964185322641, above which e^-μ, the sum's first term, underflows; got 708.3964185322642.") Logjam.poissoncdf(708, nextfloat(L))
+    @test isequal(Logjam.poissoncdf(708, L), 0.5040509915452274)
+    # poissoncdf-4b: the verifier's call, and an integer mean
+    @test_throws ErrorException("poissoncdf: `μ` must be at most 708.3964185322641, above which e^-μ, the sum's first term, underflows; got 800.0.") Logjam.poissoncdf(800, 800.0)
+    @test_throws ErrorException("poissoncdf: `μ` must be at most 708.3964185322641, above which e^-μ, the sum's first term, underflows; got 709.") Logjam.poissoncdf(709, 709)
+    @test isequal(Logjam.poissoncdf(708, 708), 0.509993642294189)
+    # poissoncdf-4f: a Float32 mean has its own type's limit
+    @test_throws ErrorException("poissoncdf: `μ` must be at most 87.33654, above which e^-μ, the sum's first term, underflows; got 87.33655.") Logjam.poissoncdf(87, 87.33655f0)
+    @test isequal(Logjam.poissoncdf(87, 87.33654f0), 0.5140948f0)
+    # poissoncdf-4big: a BigFloat mean is summed in BigFloat, whose limit is far above (kept)
+    @test Float64(Logjam.poissoncdf(800, big(800.0))) == 0.5094016579999424
+    # pi0-7
+    @test_throws ErrorException("pi0: `μ` must be at most 708.3964185322641, above which e^-μ, the sum's first term, underflows; got 708.3964185322642.") Logjam.pi0(709, nextfloat(L))
+    @test_throws ErrorException("pi0: `μ` must be at most 708.3964185322641, above which e^-μ, the sum's first term, underflows; got 800.0.") Logjam.pi0(1000, 800.0)
+    @test isequal(Logjam.pi0(709, L), 0.49594900845477263)
+    # pi0-7zero: qmax = 0 reads no sum, so any finite mean is kept
+    @test isequal(Logjam.pi0(0, 800.0), 1.0)
+    # pi0-7b
+    @test_throws ErrorException("pi0: `μ` must be at most 708.3964185322641, above which e^-μ, the sum's first term, underflows; got 708.3964185322642.") Logjam.pi0(5, 700, nextfloat(L))
+    @test_throws ErrorException("pi0: `μ` must be at most 708.3964185322641, above which e^-μ, the sum's first term, underflows; got 800.0.") Logjam.pi0(900, 5, 800.0)
+    @test isequal(Logjam.pi0(5, 700, L), 0.5852285422254679)
+    # qbar-6
+    @test_throws ErrorException("qbar: `μ` must be at most 708.3964185322641, above which e^-μ, the sum's first term, underflows; got 708.3964185322642.") Logjam.qbar(709, nextfloat(L))
+    @test_throws ErrorException("qbar: `μ` must be at most 708.3964185322641, above which e^-μ, the sum's first term, underflows; got 800.0.") Logjam.qbar(1000, 800.0)
+    @test isequal(Logjam.qbar(709, L), 10.922914932734994)
+    # qbar-6zero: qmax = 0 reads no sum, so any finite mean is kept
+    @test isequal(Logjam.qbar(0, 800.0), 0.0)
+    # qbar-6b
+    @test_throws ErrorException("qbar: `μ` must be at most 708.3964185322641, above which e^-μ, the sum's first term, underflows; got 708.3964185322642.") Logjam.qbar(5, 700, nextfloat(L))
+    @test_throws ErrorException("qbar: `μ` must be at most 708.3964185322641, above which e^-μ, the sum's first term, underflows; got 800.0.") Logjam.qbar(900, 5, 800.0)
+    @test isequal(Logjam.qbar(5, 700, L), 8.137704559738529)
+end

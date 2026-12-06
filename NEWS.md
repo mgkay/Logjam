@@ -45,6 +45,11 @@ every infeasible route's `Inf` and flag.
   `ArgumentError`,** where v0.3.2 raised a `BoundsError`.
 - **`savings(...; ijs = nothing)` uses the default list,** as omitting `ijs` does; v0.3.2 refused an explicit
   `nothing`.
+- **`Logjam.poissoncdf`, `Logjam.pi0` and `Logjam.qbar` refuse a mean `μ` above 708.3964185322641,** where the sum's
+  first term, e^-μ, underflows, losing precision and then becoming zero. v0.3.2 returned a wrong number without
+  a sign: `poissoncdf(800, 800.0)` was 0.0 (about 0.51), `pi0(1000, 800.0)` 1.0 and `qbar(1000, 800.0)` 0.0. A
+  `Float32` mean has its own type's limit, 87.33654; `pi0` and `qbar` with `qmax = 0` read no sum and keep any finite
+  mean.
 
 ### New entry checks, by function (CR 66)
 
@@ -126,10 +131,11 @@ Each line names what is refused; in parentheses, what v0.3.2 did with it, where 
 **Inventory** (`ErrorException`):
 
 - **`Logjam.poissoncdf`:** `j` negative, `NaN` or `Inf` (F(0) for a negative `j`); `μ` negative, `NaN` or `Inf` (a
-  value above 1, or `NaN`). A fractional `j` is kept: the cdf at its floor.
+  value above 1, or `NaN`), or above 708.3964185322641 (see Changed). A fractional `j` is kept: the cdf at its floor.
 - **`Logjam.pi0`, `Logjam.qbar`:** `qmax` negative or fractional (`pi0(-1, 2.0)` was 0.865, `pi0(2.5, 2.0)` the value
-  for 2); `μ` negative, `NaN` or `Inf` (`pi0(0, NaN)` was 1.0); in the reorder-point methods, `qo` zero, negative or
-  fractional, `qmin` negative or fractional (the wrong level's probability).
+  for 2); `μ` negative, `NaN` or `Inf` (`pi0(0, NaN)` was 1.0), or, with a sum to start, above 708.3964185322641 (see
+  Changed); in the reorder-point methods, `qo` zero, negative or fractional, `qmin` negative or fractional (the wrong
+  level's probability).
 - **`Logjam.poissarr`:** `n` not a positive finite number; a rate negative or not finite (a negative rate was read as
   0); all rates zero, and no rates.
 
