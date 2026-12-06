@@ -206,8 +206,10 @@ Each line names what is refused; in parentheses, what v0.3.2 did with it, where 
 - **`joinroads`:** a repeated node ID in `N` or `Nosm`; a `LON` or `LAT` that is not numeric (a wrong row lookup).
 
 Unchanged, and pinned in the tests for a later release: `aligntext` on three or more collinear points, and
-`mapbbox(...; yexpand)` whose latitude clamp falls back to the data's extreme. The table loaders (`usplace`,
-`st2fips`, `fips2st`, `usrdlink`, `usrdnode` and the rest) and `thousands` keep their checks and messages.
+`mapbbox(...; yexpand)` whose latitude clamp falls back to the data's extreme. On Julia 1.13, four collinear points
+on a diagonal stop inside DelaunayTriangulation's `triangulate` with an `UndefVarError`, as on v0.3.2, so the test
+marks that case broken on 1.13 and later. The table loaders (`usplace`, `st2fips`, `fips2st`, `usrdlink`, `usrdnode`
+and the rest) and `thousands` keep their checks and messages.
 
 ### Docstrings (CR 65)
 

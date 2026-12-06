@@ -749,9 +749,21 @@ end
     @test isequal(aligntext([0.0, 1.0, 2.0], [0.0, 0.0, 0.0]),
                   (:align => [(:right, :center), (:center, :bottom), (:left, :center)],
                    :offset => Tuple{Real, Real}[(-4, 0), (0, 3), (4, 0)]))
-    @test isequal(aligntext([0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 2.0, 3.0]),
-                  (:align => [(:right, :top), (:left, :top), (:left, :top), (:left, :bottom)],
-                   :offset => Tuple{Real, Real}[(-1, -1), (1, -1), (1, -1), (1, 1)]))
+    # On Julia 1.13 (1.13.4) DelaunayTriangulation, 1.6.6 and 1.7.0 alike, throws an UndefVarError inside
+    # `triangulate` for these four points (its search_left_down_adjacent_boundary_edges returns a `k` it assigns on
+    # only two of its three paths), on v0.3.2 as on v0.3.3; so on 1.13 and later the case is broken, and only that
+    # error counts as broken, until it is fixed upstream.
+    diag4 = (:align => [(:right, :top), (:left, :top), (:left, :top), (:left, :bottom)],
+             :offset => Tuple{Real, Real}[(-1, -1), (1, -1), (1, -1), (1, 1)])
+    if VERSION < v"1.13"
+        @test isequal(aligntext([0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 2.0, 3.0]), diag4)
+    else
+        @test_broken try
+            isequal(aligntext([0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 2.0, 3.0]), diag4)
+        catch e
+            e isa UndefVarError ? false : rethrow()
+        end
+    end
     @test isequal(aligntext([0.0, 1.0, 2.0, 3.0, 4.0], [1.0, 1.0, 1.0, 1.0, 1.0]),
                   (:align => [(:right, :center), (:center, :bottom), (:center, :bottom), (:center, :bottom), (:left, :center)],
                    :offset => Tuple{Real, Real}[(-4, 0), (0, 3), (0, 3), (0, 3), (4, 0)]))
