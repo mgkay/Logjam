@@ -29,6 +29,7 @@ const _TABLES_LOCK = ReentrantLock()
 
 _table(name::AbstractString) = lock(() -> get!(() -> loaddata(name), _TABLES, name), _TABLES_LOCK)
 
+# `LABEL` was added in v0.3.1; its rules are those of round `v031pl`, rulings PL-2 to PL-4.
 """
     usplace() -> DataFrame
 
@@ -50,14 +51,14 @@ Geographic and population data for each place in the U.S., where each place is a
 - `FUNCSTAT`: String representing functional status of place (e.g., A for active).
 - `CBSA`: Integer or None representing Core-Based Statistical Area code associated with place.
 - `ISCUS`: Boolean indicating whether place is within continental U.S. (true or false).
-- `LABEL`: String holding the place's short name, for labeling the place on a map (added in v0.3.1): `NAME` without
+- `LABEL`: String holding the place's short name, for labeling the place on a map: `NAME` without
   the designation the Census writes after it and its other long forms, by the rules below (`"Athens-Clarke"` for
   `"Athens-Clarke County unified government (balance)"`). `NAME` keeps the Census name, and every lookup by name
   (`loc2lonlat`, `lonlat2loc`, `mapbbox`) reads `NAME`, so none changes.
 
 # Short names (`LABEL`)
 `LABEL` is part of the data, made from `NAME` when the table is made (`tools/data/make_usplace.jl`), not when a label is
-drawn. The rules (round `v031pl`, rulings PL-2 to PL-4):
+drawn. The rules:
 1. A trailing designation is dropped: "CDP", "village", "borough", "municipality", "metroship", "corporation", "urban
    county", and "unified", "consolidated", "metropolitan" or "metro government" ("Schaumburg village" is "Schaumburg",
    "Urban Honolulu CDP" "Urban Honolulu", "Lexington-Fayette urban county" "Lexington-Fayette"). "City" and "town" are
@@ -266,8 +267,7 @@ it (and, because a county's center is the population-weighted mean of its block 
 Aggregated from `uscounty()`; see its sources. `ISCUS` determined from `LAT` and `LON`.
 
 # Example
-Lecture 2.5's ladder of data sources starts at places and its coarsest national source is the 3-digit ZIP areas;
-a state table is coarser still, 51 rows:
+The census ladder runs from places to the 3-digit ZIP areas; a state table is coarser still, 51 rows:
 
 ```jldoctest
 df = usstate()
@@ -366,12 +366,14 @@ function uscenblkgrp()
     return copy(_table("uscenblkgrp"))
 end
 
+# X6: until v0.3.1 the docstring said that no territory was included. `STFIP` was added in v0.3.1 as the last column
+# (MakePlan D4), made by `tools/v0_3_1/make_zcta_stfip.jl`.
 """
     uszcta5() -> DataFrame
 
 Returns DataFrame containing U.S. 5-digit ZIP Code Tabulation Area (ZCTA5) data.
 
-Geographic and population data for each U.S. 5-digit ZIP Code Tabulation Area (ZCTA5). The latitude-longitude of each ZCTA5 represents a central location within the ZCTA5 and not its center of population. The table covers the 50 states and the District of Columbia and, of the territories, only the 40 Puerto Rico ZCTA5s whose codes begin with 009 (`ZCTA5` 901 to 987), each with `ISCUS = false`; Puerto Rico's other ZCTA5s (006xx and 007xx) are not included (X6; until v0.3.1 this said that no territory was included). The file is read once per session and each call returns a copy, so the table may be changed freely.
+Geographic and population data for each U.S. 5-digit ZIP Code Tabulation Area (ZCTA5). The latitude-longitude of each ZCTA5 represents a central location within the ZCTA5 and not its center of population. The table covers the 50 states and the District of Columbia and, of the territories, only the 40 Puerto Rico ZCTA5s whose codes begin with 009 (`ZCTA5` 901 to 987), each with `ISCUS = false`; Puerto Rico's other ZCTA5s (006xx and 007xx) are not included. The file is read once per session and each call returns a copy, so the table may be changed freely.
 
 # Columns
 - `ZCTA5`: Integer (<= 5 digits) representing the ZIP Code Tabulation Area (ZCTA5) code.
@@ -381,15 +383,14 @@ Geographic and population data for each U.S. 5-digit ZIP Code Tabulation Area (Z
 - `ALAND`: Float representing land area of ZCTA5 in square miles.
 - `AWATER`: Float representing water area of ZCTA5 in square miles.
 - `ISCUS`: Boolean indicating whether ZCTA5 is within continental U.S. (true or false).
-- `STFIP`: Integer representing the state FIPS code of the state that holds the largest share of the ZCTA5's land (v0.3.1).
+- `STFIP`: Integer representing the state FIPS code of the state that holds the largest share of the ZCTA5's land.
 
 # State (`STFIP`)
 A ZCTA5 can cross a state line: 137 of these do. `STFIP` is the state holding the largest share of the ZCTA5's land
 area, the land of its parts in each county, from [3], summed by state (a county's state is the first two digits of its
 GEOID). A ZCTA5 with no land would take the state holding the largest share of its water area, and a tie the smaller
-FIPS code; the file has neither. Puerto Rico's 40 ZCTA5s are 72. [`fips2st`](@ref) gives the state's symbol. The column
-was added in v0.3.1 as the last one, so every column before it is as it was (MakePlan D4; made by
-`tools/v0_3_1/make_zcta_stfip.jl`).
+FIPS code; the file has neither. Puerto Rico's 40 ZCTA5s are 72. [`fips2st`](@ref) gives the state's symbol. `STFIP` is
+the last column, so every column before it is as it was.
 
 # Sources
 Geographic data derived from [1]. Population data derived from [2]. `ISCUS` determined from `LAT` and `LON`. `STFIP` determined from [3].
@@ -427,12 +428,13 @@ function uszcta5()
     return copy(_table("uszcta5"))
 end
 
+# X6: until v0.3.1 the docstring said that no territory was included. `STFIP` was added in v0.3.1 as the last column.
 """
     uszcta3() -> DataFrame
 
 Returns DataFrame containing U.S. 3-digit ZIP Code Tabulation Area (ZCTA3) data.
 
-Geographic and population data for each U.S. 3-digit ZIP Code Tabulation Area (ZCTA3). The latitude-longitude of each ZCTA3 represents its approximate center of population. ZCTA3s are approximated by aggregating ZCTA5s: summing population and areas, and approximating the center of population by calculating the population-weighted centroid of the ZCTA5s' interior locations. The table covers the 50 states and the District of Columbia and, of the territories, only Puerto Rico's ZCTA3 `9` (009), aggregated from the 40 ZCTA5s of [`uszcta5`](@ref) that begin with 009, with `ISCUS = false` (X6; until v0.3.1 this said that no territory was included). The file is read once per session and each call returns a copy, so the table may be changed freely.
+Geographic and population data for each U.S. 3-digit ZIP Code Tabulation Area (ZCTA3). The latitude-longitude of each ZCTA3 represents its approximate center of population. ZCTA3s are approximated by aggregating ZCTA5s: summing population and areas, and approximating the center of population by calculating the population-weighted centroid of the ZCTA5s' interior locations. The table covers the 50 states and the District of Columbia and, of the territories, only Puerto Rico's ZCTA3 `9` (009), aggregated from the 40 ZCTA5s of [`uszcta5`](@ref) that begin with 009, with `ISCUS = false`. The file is read once per session and each call returns a copy, so the table may be changed freely.
 
 # Columns
 - `ZCTA3`: Integer (<= 3 digits) representing the 3-digit ZIP Code Tabulation Area (ZCTA3) code.
@@ -442,14 +444,14 @@ Geographic and population data for each U.S. 3-digit ZIP Code Tabulation Area (Z
 - `ALAND`: Float representing land area of ZCTA3 in square miles.
 - `AWATER`: Float representing water area of ZCTA3 in square miles.
 - `ISCUS`: Boolean indicating whether ZCTA3 is within continental U.S. (true or false).
-- `STFIP`: Integer representing the state FIPS code of the state that holds the most land of the ZCTA3's ZCTA5s (v0.3.1).
+- `STFIP`: Integer representing the state FIPS code of the state that holds the most land of the ZCTA3's ZCTA5s.
 
 # State (`STFIP`)
 `STFIP` is the state holding the most land summed over the ZCTA3's ZCTA5s, each ZCTA5's land counted in the state
 that holds it, as for [`uszcta5`](@ref) (from the U.S. Census Bureau's 2020 ZCTA to County Relationship File); with
 no land, the most water; a tie to the smaller FIPS code. 91 of the ZCTA3s have ZCTA5s in more than one state; for
-each, counting every ZCTA5 wholly in its own `STFIP` gives the same state. Puerto Rico's ZCTA3 `9` is 72. The column
-was added in v0.3.1 as the last one, so every column before it is as it was.
+each, counting every ZCTA5 wholly in its own `STFIP` gives the same state. Puerto Rico's ZCTA3 `9` is 72. `STFIP` is
+the last column, so every column before it is as it was.
 
 # Sources
 All data derived from `uszcta5`.
@@ -562,6 +564,10 @@ Convert a two-character symbol for US states and territories to its correspondin
 Valid two-character symbols of the state or territory are
 $(join(sort(collect(keys(state_fips))), ", "))
 
+# Assumes
+- `state` is the abbreviation of a state or territory, as a `Symbol`, in capitals (`:NC`). Refused with an
+  `ArgumentError` otherwise.
+
 # Examples
 ```jldoctest
 st2fips(:NC)
@@ -594,6 +600,10 @@ Valid FIPS codes are: $(join(sort(collect(keys(fips_state))), ", "))
 
 # Arguments
 - `fips`: An integer representing the FIPS code.
+
+# Assumes
+- `fips` is the FIPS code of a state or territory, one of the codes above. Refused with an `ArgumentError`
+  otherwise.
 
 # Returns
 - A `Symbol` representing the two-character state or territory abbreviation.

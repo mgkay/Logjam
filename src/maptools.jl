@@ -72,14 +72,15 @@ function countries()
     return _countries_cache[]
 end
 
+# usstates is the call Lecture 5.1 makes to draw the borders on a plain axis, and four of Lecture 2.2's figure
+# generators make it.
 """
     usstates() -> Tuple{Vector, Vector}
 
 Load and cache U.S. state border coordinates from serialized data.
 
 Returns the polylines of the state borders as two vectors `(x, y)` of longitude and latitude, the borders
-separated by `NaN`, to be drawn with `lines!(ax, usstates()...)`: the call Lecture 5.1 makes to draw the borders on a
-plain axis (`Logjam.usstates()`) and four of the Lecture 2.2 figure generators make. The file is read once per
+separated by `NaN`, to be drawn with `lines!(ax, usstates()...)`. The file is read once per
 session and each call returns a copy, so the vectors may be changed freely. Not exported, so the name does not
 collide with a script's own; `public`, reached as `Logjam.usstates()`. (The state table of the census ladder is
 [`usstate`](@ref), a different function.)
@@ -190,6 +191,10 @@ function _maproadtier(box)
     return :none
 end
 
+# makemap's examples: the world, the continental U.S. and the points' box are Lecture 2.3's; the Interstates around
+# Raleigh are Lecture 4.1's Code block 34; the restyled borders and fitted height are Lecture 5.3's Code block 7 (its
+# `fitmap!` is what `size = (600, :auto)` does); the metropolitan map is Lecture 2.5's `dotmap` (`2-loc-5.qmd:166-185`).
+# The road tiers' widths and opacity are wider and more opaque than v0.3.0's (NEWS.md records the road tiers).
 # makemap, plotroads! and dcf are declared here, with their docstrings, and given their methods by the map extension
 # (ext/LogjamMapExt.jl, which GeoMakie triggers), so that the manual builds and `?makemap` answers without Makie;
 # plotroute! and plotshmt! likewise by the Makie extension (ext/LogjamMakieExt.jl, which Makie triggers, so CairoMakie
@@ -222,8 +227,7 @@ Create a map of a predefined region or of the box around a set of longitude-lati
   three quarters of a mile of each other, that joins two routes at an interchange. (2) A larger map that spans **at
   most 10 degrees of latitude** draws Logjam's U.S. road network (`usrdlink`, derived from FAF5, with no ramps and one
   line for each divided road), its classes 1 to 3 (Interstates, other freeways and expressways, other principal
-  arterials), labeled "Major Roads", the Interstate at opacity 0.32 and width 0.7, wider and more opaque than v0.3.0's
-  two overlapping carriageways each were so that one line reads as they did, and classes 2 and 3 thinner, and so
+  arterials), labeled "Major Roads", the Interstate at opacity 0.32 and width 0.7, and classes 2 and 3 thinner, and so
   fainter, beneath it (widths 0.3 and 0.15 times the Interstate's), the Interstate on top. (3) A map
   that spans **at most 30 degrees** draws that network's Interstates (`INTERSTATE`), labeled "Interstate Roads", at
   opacity and width 0.32 and 0.85 up to 20 degrees, 0.3 and 0.8 up to 30. (4) A map of more than 30 degrees draws no
@@ -235,7 +239,7 @@ Create a map of a predefined region or of the box around a set of longitude-lati
   that the map's place calls for (below); `false` draws neither; a `NamedTuple` of `color` and `linewidth` draws the same
   layers with those attributes.
 - `size`: the figure's size in pixels, `(width, height)`. `(width, :auto)` takes the height that fits the map: `width`
-  times the height-to-width ratio of the map's projected limits, plus 10, as Lecture 5.3's `fitmap!` fits it. The default,
+  times the height-to-width ratio of the map's projected limits, plus 10. The default,
   `(600, 450)`, is Makie's own.
 - `showgrid`: draw grid lines and coordinate labels. Default `false`.
 
@@ -247,6 +251,15 @@ for a class with no link in the map; on tiers (2) and (3) it is one `Lines`, lab
 "Interstate Roads" on tier (3), with a width for each point on tier (2) (its class's), and empty where the map holds no
 road of the network. `fig, ax = makemap(...)`
 takes the first two, as it takes the first two of any tuple.
+
+# Assumes
+- `x` and `y`, when given, are vectors of at least two points, and `region`, with no `x` and `y`, is `:World`, `:US` or
+  `:CUS`. Refused with an `ArgumentError` for the points and an error for the region otherwise.
+- `roads`, `borders` and `size` take the forms above. Refused with an `ArgumentError` otherwise.
+- No coordinate is infinite, and each latitude is between -90 and 90; a `NaN` is a separator and takes no part in the
+  box. Refused with an `ArgumentError` otherwise.
+- `xexpand` and `yexpand` are finite numbers greater than -0.5. Refused with an `ArgumentError` otherwise. An expansion
+  between -0.5 and 0 shrinks the box about its center. Not checked: a stated meaning.
 
 # Behavior
 - A map that lies within the continental U.S. limits (`CUS_LIMITS`) is drawn with U.S. state borders only, one within the U.S.
@@ -261,7 +274,7 @@ takes the first two, as it takes the first two of any tuple.
 Roads are FAF5's, or derived from FAF5 (`usrdlink`): https://geodata.bts.gov/datasets/usdot::freight-analysis-framework-faf5-network-links/about. U.S. state borders are derived from https://raw.githubusercontent.com/PublicaMundi/MappingAPI/master/data/geojson/us-states.json. Country borders are derived from https://github.com/PublicaMundi/MappingAPI/blob/master/data/geojson/countries.geojson.
 
 # Examples
-Lecture 2.3 draws the world, the continental U.S. and the box around a set of points (`df.LON`, `df.LAT`; here three
+The world, the continental U.S. and the box around a set of points (`df.LON`, `df.LAT`; here three
 points set by hand), each its own call:
 
 ```julia-repl
@@ -273,16 +286,13 @@ fig, ax = makemap(x, y; xexpand = 0.1)       # the points' box, enlarged a tenth
 scatter!(ax, x, y, markersize = 12, color = :red)
 ```
 
-Lecture 4.1's Code block 34 draws the Interstates around Raleigh with no road layer behind them and resizes the figure
-afterward; the call is now one line:
+A map of the streets around Raleigh with no road layer behind them, at a size set in the call:
 
 ```julia
-# was: fig, ax = makemap(rN.LON, rN.LAT; doRoadbkgd = false, xexpand = 0.05, yexpand = 0.05); resize!(fig, 400, 420)
 fig, ax = makemap(rN.LON, rN.LAT; roads = false, xexpand = 0.05, yexpand = 0.05, size = (400, 420))
 ```
 
-Lecture 5.3's Code block 7 draws the map around the points with `basemap`, restyles its borders gray, and fits the
-figure's height to the map with `fitmap!`; with `borders` and `size` that is one call:
+The map around the points with its borders restyled gray and the figure's height fitted to the map, in one call:
 
 ```julia
 fig, ax = makemap(x, y; xexpand = 0.02, yexpand = 0.12, roads = false,
@@ -295,18 +305,17 @@ README Example 2 restyles the road layer:
 fig, ax = makemap(x, y; roads = (; color = :steelblue, alpha = 0.5))
 ```
 
-Lecture 2.5's `dotmap` (`2-loc-5.qmd:166-185`) draws the FAF5 network behind a metropolitan map by hand: it switches the
-road layer off with `doRoadbkgd = !close` where `close` is 150 miles across or less, then draws `plotroads!` over the map
-in `:steelblue` with each stroke's opacity reset. A map that close now draws the network itself, in that hue and below
+A map of a metropolitan area, 150 miles across or less, draws the FAF5 network itself, in `:steelblue` and below
 opacity 0.35:
 
 ```julia
-# was: fig, ax = makemap(lon, lat; xexpand = 0.02, yexpand = 0.02, doRoadbkgd = !close); plotroads!(ax, faf5nodes(), faf5links())
 fig, ax, layers = makemap(lon, lat; xexpand = 0.02, yexpand = 0.02)   # layers.roads.class1 is the Interstate's Lines
 ```
 """
 function makemap end
 
+# The box examples: Lecture 4.2's first box and Lecture 2.5's `dotmap` (`2-loc-5.qmd:170`); `makemap(bb)` was
+# `makemap(bb[1], bb[2]; doRoadbkgd = false, xexpand = 0, yexpand = 0)` (NEWS.md records it).
 """
     makemap(bb; region = :World, roads = :auto, borders = true, size = (600, 450), showgrid = false) -> (; fig, ax, layers)
     makemap(cell, bb; region = :World, roads = :auto, borders = true, showgrid = false) -> (; fig, ax, layers)
@@ -321,16 +330,21 @@ classes 1 to 3 of Logjam's U.S. road network (`usrdlink`) when it is larger and 
 that network's Interstates up to 30 degrees; no roads beyond that. `layers.roads` is then a `NamedTuple` of the
 network's five `Lines` (`class1` to `class5`) or one `Lines`.
 
+# Assumes
+- The box and the keywords meet the conditions of `makemap(x, y)`: no coordinate of `bb` is infinite, each latitude is
+  between -90 and 90, and `roads`, `borders` and `size` take their forms. Refused with an `ArgumentError` otherwise.
+- `xexpand` and `yexpand` are not given. Refused with an `ArgumentError` otherwise.
+
 # Example
-Lecture 4.2 draws the whole of a box it has just downloaded, with no roads behind it and no margin:
+The whole of a box, with no roads behind it and no margin:
 
 ```julia
 using CairoMakie, GeoMakie
-bb = ((-78.688, -78.657), (35.762, 35.796))    # Lecture 4.2's first box, as `mapbbox` returns it
-fig, ax = makemap(bb; roads = false)           # was makemap(bb[1], bb[2]; doRoadbkgd = false, xexpand = 0, yexpand = 0)
+bb = ((-78.688, -78.657), (35.762, 35.796))    # as `mapbbox` returns it
+fig, ax = makemap(bb; roads = false)
 ```
 
-Lecture 2.5's `dotmap` (`2-loc-5.qmd:170`) draws the map around its points with a fiftieth of margin on each side, and
+A map around points with a fiftieth of margin on each side, and
 the FAF5 network behind it where the points are 150 miles across or less; as a box, with the default road layer:
 
 ```julia
@@ -339,6 +353,7 @@ fig, ax, layers = makemap(mapbbox(lon, lat; xexpand = 0.02, yexpand = 0.02))   #
 """
 makemap(bb::_MapBox)
 
+# The three frames are Lecture 5.1's Code block 7, which drew each on plain axes with the state borders added by hand.
 """
     makemap(cell, x, y; region = :World, xexpand = 0.3, yexpand = 0.1, roads = :auto, borders = true, showgrid = false) -> (; fig, ax, layers)
     makemap(cell; region = :World, roads = :auto, borders = true, showgrid = false) -> (; fig, ax, layers)
@@ -351,9 +366,13 @@ predefined region.
 The return is `(; fig, ax, layers)` as for `makemap(x, y)`, where `fig` is the figure that holds `cell`
 (`Makie.get_figure(cell)`), the same for every map drawn into it, and `ax` and `layers` are those of the map in `cell`.
 
+# Assumes
+- `cell` is a position in the layout of a figure (`fig[1, 2]`), not a position in a nested layout, and `size` is not
+  given. Refused with an `ArgumentError` for `size`.
+- The points and the keywords meet the conditions of `makemap(x, y)`. Refused with an `ArgumentError` otherwise.
+
 # Example
-Lecture 5.1's Code block 7 draws three frames of one figure, each on plain axes with the state borders added by hand; each
-frame is a map in its cell:
+Three frames of one figure, each a map in its cell:
 
 ```julia
 (xl, yl) = mapbbox(df.LON, df.LAT; xexpand = 0.14, yexpand = 0.16)
@@ -381,6 +400,14 @@ This function attempts to calculate the best alignment and offset positions for 
 - `offsetamt`: Scalar value specifying the amount of offset to apply to the text labels. This controls the distance by which the text is shifted away from the point. Default is `1`.
 - `mindistratio`: Scalar value that sets the minimum distance ratio used to decide the best alignment for text labels relative to adjacent points. Default is `1.5`.
 - `idx`: Optional index or index vector. When provided, alignment is computed using all points but only results for the specified indices are returned. Useful for labeling a subset of points (e.g., a depot) while considering all points for placement.
+
+# Assumes
+- `x` and `y` have the same length. Refused with an error otherwise: the longer would be cut to the shorter.
+- Each `idx` is within 1 to the number of points, when there are two or more points; with one point `idx` is ignored.
+  Refused with an error otherwise.
+- Every coordinate is finite, when there are two or more points. Refused with an error otherwise: a `NaN` or an
+  infinite point gives a placement that means nothing, or an `InexactError` from three points on. One point is placed
+  at the default whatever its coordinates.
 
 # Returns
 - `:align => alignout`: A `Pair` where `:align` is associated with an array of 2-tuples representing horizontal and vertical alignment symbols (e.g., `(:left, :bottom)`, `(:center, :top)`) corresponding to each point.
@@ -419,6 +446,24 @@ display(fig)
 function aligntext(x::Union{Real, AbstractVector{<:Real}, Tuple{Vararg{Real}}},
                    y::Union{Real, AbstractVector{<:Real}, Tuple{Vararg{Real}}};
                    offsetamt::Real=1, mindistratio::Real=1.5, idx=nothing)
+    nx, ny = length(x), length(y)
+    nx == ny || error("aligntext: `x` and `y` must have the same length; got $nx and $ny.")
+    if nx > 1                       # one point is placed at the default, whatever its coordinates and `idx`
+        for (i, (xi, yi)) in enumerate(zip(x, y))
+            isfinite(xi) && isfinite(yi) ||
+                error("aligntext: coordinates must be finite; got $(isfinite(xi) ? yi : xi) at $i.")
+        end
+        if idx !== nothing && !(idx isa AbstractVector{Bool})
+            for k in (idx isa Integer ? (idx,) : idx)
+                1 <= k <= nx || error("aligntext: `idx` must be within 1 to $nx; got $k.")
+            end
+        end
+    end
+    return _aligntextpts(x, y; offsetamt, mindistratio, idx)
+end
+
+# Internal: `aligntext(x, y)`'s body, with no check of the points (the axis method's `_place` calls it).
+function _aligntextpts(x, y; offsetamt::Real=1, mindistratio::Real=1.5, idx=nothing)
 
     # Convert scalars to single-element vectors for consistent handling
     if x isa Real
@@ -567,6 +612,14 @@ every marker and every other label in the axis, and a legend inside it.
 - `verbose`: print one line per flagged label (below), naming it, its placement as the `align` and `offset` that `fix`
   takes, and what it touches. Default `false`, which prints nothing.
 
+# Assumes
+- `ax` is a 2-D axis, an `Axis` or a `GeoAxis`, not an `Axis3`. Refused with an `ArgumentError` otherwise.
+- `x`, `y` and `labels` have one entry each for every label. Refused with an `ArgumentError` otherwise.
+- `prefer` is `:outward`, `:imhof` or `:near`, and `maxgap` is a finite number of pixels, at least 3. Refused with an
+  `ArgumentError` otherwise.
+- `fix` pairs a label, by its string or its index, with an alignment of the nine and an offset of two finite numbers, and
+  pins no label twice. Refused with an `ArgumentError` otherwise.
+
 # Returns
 A tuple of pairs for `text!`: `:text => labels`, `:align => A`, `:offset => O`, and each of the size-setting keywords
 given, in the order listed above. `A` is a vector of `(horizontal, vertical)` alignments and `O` a vector of
@@ -605,12 +658,12 @@ flagged label, which can then be pinned with `fix`, the map widened, or the labe
   `verbose` on or off.
 - **Call it last,** after everything the labels must clear is drawn and the figure has its final size: the placement
   is in the pixels of the figure as laid out, and a later `resize!` or plot moves what it was placed against.
-- The axis is left as it was: the labels are laid out in a temporary plot, deleted before the method returns.
+- The axis is left unchanged: the labels are laid out in a temporary plot, deleted before the method returns.
 - `aligntext(x, y)` is unchanged and still returns only `:align` and `:offset`, from the points alone.
 
 # Examples
 North Carolina's places of more than 100,000 people on a map, each named clear of the borders, the dots and the
-other names (Lecture 2.2's map of its population-weighted minisum draws these):
+other names (a map of a population-weighted minisum location):
 
 ```julia
 using CairoMakie, GeoMakie, Logjam
@@ -651,6 +704,15 @@ Calculates the bounding box for a set of geographic coordinates, with optional e
 # Returns
 - A single nested tuple of x-limits and y-limits after applying any expansions, in the form `((xmin, xmax), (ymin, ymax))`.
 
+# Assumes
+- `x` and `y` have the same length, and each holds a point that is not `NaN`. Refused with an `ArgumentError` otherwise.
+- No coordinate is infinite, and each latitude is between -90 and 90. Refused with an `ArgumentError` otherwise: an
+  infinite coordinate would make the box `NaN` or the whole world, and a latitude past a pole would become the box's edge.
+  A `NaN` is a separator: it is left out of the box. Not checked: a stated meaning.
+- `xexpand` and `yexpand` are finite numbers greater than -0.5. Refused with an `ArgumentError` otherwise: a `NaN`
+  would make the box `NaN`, and -0.5 or less would invert it. An expansion between -0.5 and 0 gives a smaller box about
+  the same center, and an expansion past 180 in longitude is clamped to -180 and 180. Not checked: stated meanings.
+
 # Details
 - The function first calculates the minimum and maximum values of `x` and `y`, ignoring any `NaN` values.
 - It then applies the specified `xexpand` and `yexpand` to enlarge the bounding box.
@@ -686,7 +748,42 @@ mapbbox(lon, lat; xexpand=0.1, yexpand=0.1)
 function mapbbox(x::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}},
                  y::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}};
                  xexpand::Real=0.0, yexpand::Real=0.0)
-    
+    _checkbbox("mapbbox", x, y, xexpand, yexpand)
+    return _mapbbox(x, y; xexpand, yexpand)
+end
+
+# The checks of `mapbbox(x, y)`, `mapbbox(bb)` and `makemap`'s box, once per call before the box is made (`fn` is the name
+# the message gives): the expansions, then the coordinates, none infinite (a NaN is a separator) and each latitude within
+# the poles. Rows 1 and 2, the lengths of `x` and `y` and a point that is not NaN, are `_mapbbox`'s own.
+function _checkbbox(fn::AbstractString, x, y, xexpand, yexpand)
+    _checkexpand(fn, xexpand, yexpand)
+    for v in x
+        isinf(v) && throw(ArgumentError("$fn: coordinates must be finite; got $v."))
+    end
+    for v in y
+        isinf(v) && throw(ArgumentError("$fn: coordinates must be finite; got $v."))
+    end
+    for v in y
+        -90 <= v <= 90 || isnan(v) || throw(ArgumentError("$fn: latitude must be between -90 and 90; got $v."))
+    end
+    return nothing
+end
+
+# The expansions are finite numbers greater than -0.5.
+function _checkexpand(fn::AbstractString, xexpand, yexpand)
+    for (v, name) in ((xexpand, "xexpand"), (yexpand, "yexpand"))
+        (isfinite(v) && v > -0.5) ||
+            throw(ArgumentError("$fn: `$name` must be a finite number greater than -0.5; got $v."))
+    end
+    return nothing
+end
+
+# Internal: `mapbbox(x, y)`'s body, with no check of the coordinates or the expansions; its own checks, rows 1 and 2, stay.
+# The callers that have checked them (`mapbbox(bb)`, the name and state methods, `makemap`, `cropnetwork`, `osm_roads`) call it.
+function _mapbbox(x::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}},
+                  y::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}};
+                  xexpand::Real=0.0, yexpand::Real=0.0)
+
     # Check that x and y have the same length
     if length(x) != length(y)
         throw(ArgumentError("'x' and 'y' must have the same length."))
@@ -729,6 +826,7 @@ function mapbbox(x::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}},
     return ((xmin, xmax), (ymin, ymax))
 end
 
+# The box's example is Lecture 4.2's Code block 2, which widens the box around its two buildings.
 """
     mapbbox(bb::Tuple{Tuple{Real,Real},Tuple{Real,Real}}; xexpand::Real=0.0, yexpand::Real=0.0) -> Tuple
 
@@ -736,9 +834,13 @@ Expands a box `bb = ((xmin, xmax), (ymin, ymax))`, as `mapbbox(x, y)` returns it
 and `yexpand` times its height on each side, with the same limits on longitude and latitude. With the default
 expansion of zero it returns `bb` itself. `osm_roads` and `cropnetwork` take this box.
 
+# Assumes
+- The conditions of `mapbbox(x, y)`, with the box's two limits for `x` and `y`: no coordinate is infinite, each latitude
+  is between -90 and 90, and the expansions are finite numbers greater than -0.5. Refused with an `ArgumentError`
+  otherwise. A box is accepted in either order and normalized.
+
 # Example
-Widening a box as Lecture 4.2's Code block 2 widens the box around its two buildings (`xexpand = 2`,
-`yexpand = 0.5`), here by a half and a quarter:
+Widening a box around two buildings (`xexpand = 2`, `yexpand = 0.5`), here by a half and a quarter:
 
 ```jldoctest
 bb = ((-80.0, -78.0), (35.0, 36.0))
@@ -749,9 +851,17 @@ mapbbox(bb; xexpand = 0.5, yexpand = 0.25)
 ((-81.0, -77.0), (34.75, 36.25))
 ```
 """
-mapbbox(bb::Tuple{Tuple{Real,Real},Tuple{Real,Real}}; xexpand::Real=0.0, yexpand::Real=0.0) =
-    mapbbox(bb[1], bb[2]; xexpand=xexpand, yexpand=yexpand)
+function mapbbox(bb::Tuple{Tuple{Real,Real},Tuple{Real,Real}}; xexpand::Real=0.0, yexpand::Real=0.0)
+    _checkbbox("mapbbox", bb[1], bb[2], xexpand, yexpand)
+    return _mapbbox(bb; xexpand, yexpand)
+end
 
+_mapbbox(bb::Tuple{Tuple{Real,Real},Tuple{Real,Real}}; xexpand::Real=0.0, yexpand::Real=0.0) =
+    _mapbbox(bb[1], bb[2]; xexpand=xexpand, yexpand=yexpand)
+
+# mapbbox(name; state): `place = true` asks for the place even where a county has the name (MakePlan D3, X7); a place's
+# boxes are kept in `data/usplacebox.jls` (made by `tools/v0_3_1/make_placebox.jl`); a county's box is computed as Lecture
+# 4.2's Code block 3 computes Wake County's box, and equals its `bbW` (reordered), the example's county.
 """
     mapbbox(name::AbstractString; state, place::Bool = false, xexpand::Real = 0.0, yexpand::Real = 0.0) -> Tuple
 
@@ -762,18 +872,17 @@ The box of a named county or place (a city, town or census-designated place), in
 
 **Which box.** A name that matches a county of the state gives the county's box; a name that matches no county gives
 the box of the place of that name. So a county comes first: `"Durham"` in North Carolina is Durham County, and
-`place = true` asks for the place instead, the city of Durham, even where a county has the name (MakePlan D3, X7).
+`place = true` asks for the place instead, the city of Durham, even where a county has the name.
 
 **A county's box** is the extent of the county's Census block groups, each widened by the radius of a disk of its
 land area (`sqrt(ALAND / π)`, converted to degrees of longitude and latitude at the block group's latitude), which
-reaches the county's edge where the block groups' points alone fall short of it. It is computed exactly as Lecture
-4.2's Code block 3 computes Wake County's box, and is equal to its `bbW` (reordered), so `osm_roads` snaps it to the
-same tile. The county is matched by its name in [`uscounty`](@ref), ignoring case, with or without a trailing
+reaches the county's edge where the block groups' points alone fall short of it. It is the box a script computes from
+the county's block groups in that way, so `osm_roads` snaps it to the same tile. The county is matched by its name in [`uscounty`](@ref), ignoring case, with or without a trailing
 "County".
 
 **A place's box** is the extent of the place's Census 2020 polygon, the bounding box the U.S. Census Bureau's
 TIGER/Line 2020 place shapefile records for it, kept in `data/usplacebox.jls` for every place of
-[`usplace`](@ref) (made by `tools/v0_3_1/make_placebox.jl`). It contains the place's `usplace()` point. The place is
+[`usplace`](@ref). It contains the place's `usplace()` point. The place is
 matched by its name as `usplace()` writes it, ignoring case: a city's or a town's name alone (`"Raleigh"`), any other
 place's with its designator (`"Durham CDP"`, `"Oakwood village"`). If no place has that name, the name is matched
 without its designator: a trailing "city", "town", "CDP", "village", "borough" or "municipality" (any case) is
@@ -785,8 +894,15 @@ City"`). An exact name is always preferred to one matched without its designator
 that matches two counties (as `"Baltimore"` in Maryland does: the county and the independent city), or a name that
 matches two places in the state, is an `ArgumentError` naming them.
 
+# Assumes
+- `state` is given and is a state, the name is not empty, and the name matches one county or one place of the state.
+  Refused with an `ArgumentError` otherwise.
+- `xexpand` and `yexpand` are finite numbers greater than -0.5. Refused with an `ArgumentError` otherwise: the box's
+  edges are finite, so a `NaN` or an `Inf` expansion would make the box `NaN` or the whole world, and -0.5 or less
+  would invert it.
+
 # Examples
-Lecture 4.2's Code block 3, Wake County, North Carolina, whose box is about 39 miles wide:
+Wake County, North Carolina, whose box is about 39 miles wide:
 
 ```jldoctest
 bb = mapbbox("Wake"; state = :NC)
@@ -818,6 +934,7 @@ function mapbbox(name::AbstractString; state = nothing, place::Bool = false, xex
     q = lowercase(strip(String(name)))
     q = replace(q, r"\s+county$" => "")
     isempty(q) && throw(ArgumentError("mapbbox: the name is empty."))
+    _checkexpand("mapbbox", xexpand, yexpand)
     if !place                                          # a county first, exactly as before v0.3.1
         cty = _table("uscounty")
         hit = findall(i -> cty.ST[i] == st && lowercase(cty.NAME[i]) == q, 1:nrow(cty))
@@ -827,10 +944,10 @@ function mapbbox(name::AbstractString; state = nothing, place::Bool = false, xex
             b = _table("uscenblkgrp")
             keep = (b.STFIP .== co.STFIP) .& (b.COFIP .== co.COFIP)
             any(keep) || throw(ArgumentError("mapbbox: no block groups for \"$(strip(String(name)))\" in $st."))
-            return mapbbox(_countybox(b.LON[keep], b.LAT[keep], b.ALAND[keep]); xexpand, yexpand)
+            return _mapbbox(_countybox(b.LON[keep], b.LAT[keep], b.ALAND[keep]); xexpand, yexpand)
         end
     end
-    return mapbbox(_placebox(name, st; county = !place); xexpand, yexpand)
+    return _mapbbox(_placebox(name, st; county = !place); xexpand, yexpand)
 end
 
 # A county's box, Lecture 4.2's construction (4-net-2.qmd, Code block 3), from its block groups' points and land
@@ -891,15 +1008,21 @@ function _placebox(name::AbstractString, st::Symbol; county::Bool = false)
     return ((B.LONmin[j], B.LONmax[j]), (B.LATmin[j], B.LATmax[j]))
 end
 
+# mapbbox(state): the construction is Lecture 4.2's, and the state's box comes from the tables Logjam already ships (X7).
 """
     mapbbox(state::Symbol; xexpand::Real = 0.0, yexpand::Real = 0.0) -> Tuple
 
 The box of a state, in the form `mapbbox(x, y)` returns, `((xmin, xmax), (ymin, ymax))`, offline: the extent of the
-boxes of its counties, each built as `mapbbox(county; state)` builds it (from the county's Census block groups,
-Lecture 4.2's construction), so it contains every county's box and comes from the tables Logjam already ships (X7). The
+boxes of its counties, each built as `mapbbox(county; state)` builds it (from the county's Census block groups), so it
+contains every county's box and comes from the tables Logjam already ships. The
 state is its two-letter abbreviation as a `Symbol`, as `usstate().ST` writes it (`:NC`), one of the 50 states and
 the District of Columbia; a territory, which [`usstate`](@ref) does not hold, is an `ArgumentError`. `xexpand` and
 `yexpand` widen the box as they do a box given to `mapbbox`.
+
+# Assumes
+- `state` is a state with counties: one of the 50 states or the District of Columbia. Refused with an `ArgumentError`
+  otherwise.
+- `xexpand` and `yexpand` are finite numbers greater than -0.5. Refused with an `ArgumentError` otherwise.
 
 # Example
 North Carolina's box, the extent of its 100 counties' boxes:
@@ -921,6 +1044,7 @@ function mapbbox(state::Symbol; xexpand::Real = 0.0, yexpand::Real = 0.0)
     rows = findall(==(st), cty.ST)
     isempty(rows) && throw(ArgumentError("mapbbox: $st has no counties in uscounty(); a state's box is one of the 50 " *
                                          "states' or the District of Columbia's."))
+    _checkexpand("mapbbox", xexpand, yexpand)
     b = _table("uscenblkgrp")
     ins = findall(==(cty.STFIP[rows[1]]), b.STFIP)
     lon, lat, aland, cofip = b.LON[ins], b.LAT[ins], b.ALAND[ins], b.COFIP[ins]
@@ -928,10 +1052,10 @@ function mapbbox(state::Symbol; xexpand::Real = 0.0, yexpand::Real = 0.0)
     for i in rows
         keep = cofip .== cty.COFIP[i]
         any(keep) || throw(ArgumentError("mapbbox: no block groups for $(cty.NAME[i]) in $st."))
-        (x0, x1), (y0, y1) = mapbbox(_countybox(lon[keep], lat[keep], aland[keep]))   # the county's box, as mapbbox(county; state) gives it
+        (x0, x1), (y0, y1) = _mapbbox(_countybox(lon[keep], lat[keep], aland[keep]))   # the county's box, as mapbbox(county; state) gives it
         xmin, xmax, ymin, ymax = min(xmin, x0), max(xmax, x1), min(ymin, y0), max(ymax, y1)
     end
-    return mapbbox(((xmin, xmax), (ymin, ymax)); xexpand, yexpand)
+    return _mapbbox(((xmin, xmax), (ymin, ymax)); xexpand, yexpand)
 end
 
 """
@@ -1045,6 +1169,13 @@ FCLASS tiers: 1=Interstate (blue), 2=Freeway (green), 3=Arterial (warm yellow),
 4=Collector (pale yellow), 5+=Local (white/gray). Colors are muted to serve as
 background beneath overlaid data.
 
+# Assumes
+- `dfL` and `dfN` have at least one row, `dfL` at least two columns and `dfN` at least three. Refused with an
+  `ArgumentError` otherwise.
+- Each `SRC` and `DST` of `dfL` is an `IDX` of `dfN`. Refused with an `ArgumentError` otherwise, naming the first link.
+- Each `LON` of `dfN` is within -180 to 180 and each `LAT` within -90 to 90. Refused with an `ArgumentError`
+  otherwise, naming the first node.
+
 # Data Requirements
 - `dfL` must have at least 2 columns: SRC, DST (node IDs as integers)
 - `dfN` must have at least 3 columns: IDX, LON, LAT (coordinates in WGS84)
@@ -1079,7 +1210,13 @@ function plotroads! end
 
 # plotroute!: three methods, in LogjamMakieExt (D2; moved from LogjamMapExt in v0.3.1's WP7b, MAP16). Unlike v0.2.8's
 # five, they take no markers (`show_markers`, `origin_color`, `dest_color`, `markersize`) and no `(ax, path, dfN)`
-# forms: a removed call or keyword fails with a MethodError.
+# forms: a removed call or keyword fails with a MethodError, and the markers of v0.2.8 are gone: the stops are marked
+# with `scatter!`, or with `names` or `loads`. The migration from v0.2.8 is in the v0.3.0 release notes.
+# The docstring's history: `loads` labels are CR 50, as Lectures 5.2 and 5.3 label their cities; `number` is CR 61; the
+# route number is placed as Lecture 5.3 places a route's label; the keyword return is as at v0.3.0; the route label is
+# as Lecture 5.2's Code block 25 writes "Shipments 1 and 2" over its route; the tour is Lecture 5.1's, the savings tour
+# from Raleigh Lecture 5.2's Code blocks 32 and 33 with the six cities of Lecture 5.3's Code block 22, the numbered
+# routes Lecture 5.2's loads map, and the pairwise saving Lecture 5.2's Code block 25 (locations as in Code block 1).
 
 """
     plotroute!(ax, x, y; color = :red, linewidth = 2, linestyle = :solid,
@@ -1119,12 +1256,11 @@ to GeoMakie.
   route, each location its location sequence visits (once, in the order it first visits them), is marked with a dot
   and labeled with its name.
 - `loads = true`: each stop is labeled with the shipments loaded and unloaded there, `ldlabel(i, sh)`, such as
-  `"(L1,2:U3)"`; with `names` as well, its name over its loads on two lines, as Lectures 5.2 and 5.3 label their
-  cities (CR 50). A stop with nothing to show gets no label.
+  `"(L1,2:U3)"`; with `names` as well, its name over its loads on two lines. A stop with nothing to show gets no label.
 - `number` (several routes): `true` puts each route's number, `"1"`, `"2"`, and so on, at the centroid of its stops in
-  its route's color (CR 61); one string for each route, such as `"Route 4\\n(Shmt 2)"`, puts that string there. The
+  its route's color; one string for each route, such as `"Route 4\\n(Shmt 2)"`, puts that string there. The
   centroid is the mean of the locations of the route's location sequence, each as often as the route visits it, the
-  truck's own locations (`tr`) left out, as Matlog's `pplot` and Lecture 5.3 place a route's label.
+  truck's own locations (`tr`) left out.
 
 The labels and numbers are placed by `aligntext(ax, ...)`, clear of every line, marker and other label in the axis and
 of `makemap`'s base layers as far as they can be: the labels at its defaults, the numbers in bold, as near their
@@ -1134,8 +1270,8 @@ same axis**, so a route drawn over a labeled map does not sit on a label; anythi
 first, and the figure has its final size first, since the placement is in pixels.
 
 # Schematics (one route)
-The one-route method draws its legs as `plotshmt!`'s schematics draw shipments (see its docstring), in Matlog
-`pplot`'s `'NumNode'` style:
+The one-route method draws its legs as `plotshmt!`'s schematics draw shipments (see its docstring), in a
+numbered-node style:
 - `bend`: each leg bowed to the left of its direction of travel (right when negative), one number for every leg or one
   for each leg of the location sequence `rte2loc(rte, sh, tr)` (one fewer than its locations), as a fraction of the
   leg's length; `bend_at`, one number or one for each leg in `[0, 1]`, is how far along the leg's chord the bow is
@@ -1146,7 +1282,7 @@ The one-route method draws its legs as `plotshmt!`'s schematics draw shipments (
   leg instead (`0.55` is the default only without `node_numbers`).
 - `label`: a string written along the route's most bowed leg (a tie going to the longer leg), in the route's color,
   turned with the leg and upright, clear of what is drawn, and placed again when a later `plotroute!` or `plotshmt!`
-  call adds to the axis, as Lecture 5.2's Code block 25 writes "Shipments 1 and 2" over its route.
+  call adds to the axis, such as "Shipments 1 and 2" written over its route.
 
 Returns the plots drawn as a `NamedTuple`: `lines` (the `Lines`) and `arrows` (the `Scatter` of the arrowheads, `nothing`
 when `arrows = false`); for several routes each is a vector with one element for each route. With `names` or
@@ -1155,9 +1291,15 @@ each stop with a label, in the order the route first visits them), and with `num
 route numbers, one for each route). With `node_numbers`, `markers` is the `Scatter` of the circles the call drew and
 `node_numbers` the `Text` of their numbers (each `nothing` when every stop already had a node), and with `label`,
 `label` is its `Text`; the order is `lines`, `arrows`, `markers`, `node_numbers`, `label`, `labels`. Without these
-keywords the return is `(; lines, arrows)`, as at v0.3.0, and every call draws what it drew.
+keywords the return is `(; lines, arrows)`, and every call draws what it drew.
 
-The origin and destination markers of v0.2.8 are gone: mark the stops with `scatter!`, or with `names` or `loads`.
+# Assumes
+- `x` and `y` have the same length, `XY` has two columns, and `arrow_at`, `arrow_every`, `names`, `number`, `bend`,
+  `bend_at` and `label` take their forms. Refused with an `ArgumentError` otherwise. A `NaN` in `x` or `y` makes a gap
+  in the line. Not checked: a stated meaning.
+- Each shipment on a route appears exactly twice in it, each route entry is a row of `sh`, and each location (`sh.b`,
+  `sh.e` and the truck's) is a row of `XY`, and of `P` when it is given. Refused with an `ArgumentError` otherwise: a
+  third appearance of a shipment would be read as a delivery.
 
 # Examples
 README Example 4's route, drawn along the FAF5 network it was solved on:
@@ -1174,7 +1316,7 @@ fig, ax = makemap(x, y)
 plotroute!(ax, rte, sh, [dfN.LON dfN.LAT]; P = P, color = :red, linewidth = 2.5)
 ```
 
-A tour, as Lecture 5.1 draws one, and a tour with an arrowhead on every second leg:
+A tour, and a tour with an arrowhead on every second leg:
 
 ```julia
 fig, ax = makemap(df.LON, df.LAT; xexpand = 0.05)
@@ -1188,9 +1330,8 @@ Several routes, one color each, as README Example 5 draws its vehicles (`tr` is 
 plotroute!(ax, rte, sh, [dfN.LON dfN.LAT]; tr = (b = [1], e = [1]), P = P, linewidth = 2.5)
 ```
 
-Lecture 5.2's savings tour from Raleigh (Code blocks 32 and 33), each city labeled with its name over the shipments
-loaded and unloaded there, placed clear of the route, the arrowheads and the state borders; the six cities are those
-of Lecture 5.3's Code block 22:
+A savings tour from Raleigh, each city labeled with its name over the shipments
+loaded and unloaded there, placed clear of the route, the arrowheads and the state borders:
 
 ```julia
 using Logjam, CairoMakie, GeoMakie, DataFrames
@@ -1207,7 +1348,7 @@ h = plotroute!(ax, rte, shR, XY; tr, arrow_at = 0.4, names = City, loads = true)
 fig
 ```
 
-Two routes of those cities' three shipments, numbered as Lecture 5.2 labels its loads map, a single-shipment route
+Two routes of those cities' three shipments, numbered, a single-shipment route
 with its shipment in parentheses:
 
 ```julia
@@ -1217,12 +1358,12 @@ h = plotroute!(ax, [[1, 2, 1, 2], [3, 3]], sh, XY; number = ["Route 1", "Route 2
 fig
 ```
 
-Lecture 5.2's pairwise saving of shipments 1 and 2 (Code block 25) as a schematic: the two shipments, then the route
+The pairwise saving of shipments 1 and 2 as a schematic: the two shipments, then the route
 1-3-4-2 that carries both, its middle leg bowed and labeled, cut at the nodes the shipments drew:
 
 ```julia
 using Logjam, CairoMakie, DataFrames
-P = [0.0 0.0; 4.0 0.0; 0.35 0.75; 3.65 0.75]     # locations 1 to 4 (Code block 1's)
+P = [0.0 0.0; 4.0 0.0; 0.35 0.75; 3.65 0.75]     # locations 1 to 4
 sh = DataFrame(b = [1, 3], e = [2, 4])
 fig = Figure(size = (560, 260))
 ax = Axis(fig[1, 1]; aspect = DataAspect(), limits = (-0.6, 4.6, -0.4, 1.75))
@@ -1233,11 +1374,17 @@ plotroute!(ax, [1, 2, 2, 1], sh, P; color = :green, node_numbers = true, node_si
 fig
 ```
 
-The migration from v0.2.8 is in the v0.3.0 release notes.
+# Extended help
+The schematics follow Matlog `pplot`'s `'NumNode'` style, and a route's number is placed as Matlog's `pplot` places
+a route's label.
 """
 function plotroute! end
 
-# plotshmt!: two methods, in LogjamMakieExt (D2, v0.3.1's WP7b; Matlog's plotshmt).
+# plotshmt!: two methods, in LogjamMakieExt (D2, v0.3.1's WP7b; Matlog's plotshmt). The docstring's history: `bend` is
+# Lecture 5.2's `curvepts`; the schematics are Lecture 5.2's, in the style of review D's D3; the loads are written in
+# bold red as Lecture 5.2 writes them; the examples are Lecture 5.2's three shipments (Code blocks 9, 20 and 1), its five
+# shipments in North Carolina (Code block 24, whose `X5` holds the seven locations of Code block 22 and `r5` the
+# route), and the six cities of Lecture 5.3's Code block 22.
 
 """
     plotshmt!(ax, sh, XY; bend = 0, color = :red, linewidth = 2, linestyle = :solid, arrows = true,
@@ -1249,18 +1396,18 @@ function plotroute! end
               names = nothing, loads = false) -> (; lines, arrows, routes)
 
 Draw shipments on a map or any Makie axis, each from its origin `sh.b` to its destination `sh.e`, with one arrowhead
-partway along it to show its direction (Matlog's `plotshmt`). Requires Makie, which CairoMakie loads (`using
+partway along it to show its direction. Requires Makie, which CairoMakie loads (`using
 CairoMakie`); a map from `makemap` needs GeoMakie as well (`using CairoMakie, GeoMakie`). `XY` is the `n×2` matrix of
 the locations' (`LON`, `LAT`), one row for each location, as for `plotroute!`.
 
 - `plotshmt!(ax, sh, XY)` draws every shipment of `sh`: a straight line, or with `bend` other than 0 a curve bowed to
   the left of its direction of travel, the quadratic curve whose control point lies `bend` times the shipment's length
-  from the middle of its straight line (in `XY`'s units, as Lecture 5.2's `curvepts` bows its shipments; a negative
+  from the middle of its straight line (in `XY`'s units; a negative
   `bend` bows it to the right).
-- `plotshmt!(ax, sh, XY, R)` draws the routes `R` (a vector of routes, as `savings` returns them) as Matlog's
-  `plotshmt(sh, XY, rte)` does: each route of more than one shipment as a route, as `plotroute!(ax, R, sh, XY)` draws
+- `plotshmt!(ax, sh, XY, R)` draws the routes `R` (a vector of routes, as `savings` returns them): each route of more
+  than one shipment as a route, as `plotroute!(ax, R, sh, XY)` draws
   it, one color from `colors` for each (cycled), and the shipment of each single-shipment route as an independent
-  shipment, straight, in `color`, so a set of loads is drawn in one call (Lecture 5.2's loads map). With `tr`, the
+  shipment, straight, in `color`, so a set of loads is drawn in one call. With `tr`, the
   truck's `(b = ..., e = ...)`, every route begins and ends at the truck's locations, so every route is drawn as a
   route.
 
@@ -1275,11 +1422,10 @@ default is `nothing`, which means `0.55`, or, with `node_numbers`, the arrowhead
 placed again whenever a later `plotroute!` or `plotshmt!` call adds to the same axis.
 
 # Schematics
-The first method draws Lecture 5.2's schematics in Matlog `pplot`'s `'NumNode'` style (review D's D3):
+The first method draws schematics in a numbered-node style:
 - `bend` may be one number for each shipment, and `bend_at` (one number, or one for each shipment, in `[0, 1]`; 0.5 by
   default) is how far along the chord the bow is centered: the curve's control point lies `bend` times the
-  shipment's length off the point `bend_at` of the way from its origin to its destination, as Lecture 5.2's
-  `curvepts` draws it. The bows are the caller's to choose: one `bend` for every shipment can lay one shipment over
+  shipment's length off the point `bend_at` of the way from its origin to its destination. The bows are the caller's to choose: one `bend` for every shipment can lay one shipment over
   another or run one through a node, which no check of the labels sees.
 - `node_numbers = true`: each location a shipment begins or ends at is a white circle `node_size` pixels across (22,
   which holds two digits), with its number centered in it at 13 points, drawn over the shipments. Each shipment is
@@ -1294,7 +1440,7 @@ The first method draws Lecture 5.2's schematics in Matlog `pplot`'s `'NumNode'` 
   middle of the curve and the outer side of its bow, and clear of every line, marker and label in the axis, in the
   shipments' color at 13 points.
 - `load_color` and `load_font`: the color and font of the labels `names` and `loads` write (the axis's text color and
-  font by default), as Lecture 5.2 writes its loads in bold red.
+  font by default).
 Every label is placed on the figure as drawn, so the figure has its final size and limits first; the labels
 `shmt_labels` writes are placed again, as the stops' labels are, whenever a later `plotroute!` or `plotshmt!` call adds
 to the axis.
@@ -1311,10 +1457,17 @@ one for each shipment. The order is `lines`, `arrows`, `markers`, `node_numbers`
 the schematic keywords (`bend` one number, `bend_at` 0.5, no `node_numbers`, `shmt_labels`, `load_color` or
 `load_font`) the drawing is the plain one described first.
 
+# Assumes
+- `XY` has two columns, `sh` has `b` and `e` and each is a row of `XY`, and `bend`, `bend_at`, `arrow_at`, `names`,
+  `shmt_labels`, `node_numbers` and `node_size` take their forms. Refused with an `ArgumentError` otherwise. A negative
+  `bend` bows the shipment to the other side. Not checked: a stated meaning.
+- On the routes method, each shipment on a route of `R` appears exactly twice in it and each entry of `R` is a row of
+  `sh`. Refused with an `ArgumentError` otherwise.
+
 # Examples
-Lecture 5.2's three shipments shipped independently, each city labeled with its name over the shipments loaded and
-unloaded there (Code block 9), and then the route that consolidates them (Code block 20), the labels placed again
-clear of it; the six cities are those of Lecture 5.3's Code block 22:
+Three shipments shipped independently, each city labeled with its name over the shipments loaded and
+unloaded there, and then the route that consolidates them, the labels placed again
+clear of it:
 
 ```julia
 using Logjam, CairoMakie, GeoMakie, DataFrames
@@ -1338,7 +1491,7 @@ fig, ax = makemap(XY[:, 1], XY[:, 2]; xexpand = 0.3, size = (600, 520))
 plotshmt!(ax, sh, XY, [[1, 2, 1, 2], [3, 3]]; colors = [:green])
 ```
 
-Lecture 5.2's three shipments and the roads between their locations as a schematic (Code block 1): the roads dotted,
+Three shipments and the roads between their locations as a schematic: the roads dotted,
 the shipments bowed and numbered nodes, each shipment labeled along its curve, then the roads' miles placed clear of
 it all:
 
@@ -1358,9 +1511,9 @@ text!(ax, mx, my; color = :red, aligntext(ax, mx, my, string.(mi); fontsize = 13
 fig
 ```
 
-Its five shipments in North Carolina (Code block 24), each bowed by its own `bend` from its own `bend_at`, the loads in
-bold red, and the route that carries them drawn over them, cut at the same nodes (`X5` holds the seven locations of
-Code block 22, `r5` the route):
+Five shipments in North Carolina, each bowed by its own `bend` from its own `bend_at`, the loads in
+bold red, and the route that carries them drawn over them, cut at the same nodes (`X5` holds the seven locations,
+`r5` the route):
 
 ```julia
 fig, ax = makemap(X5[:, 1], X5[:, 2]; xexpand = 0.25, yexpand = 0.12, roads = false, borders = false,
@@ -1372,22 +1525,32 @@ plotshmt!(ax, sh5, X5; color = :steelblue, linewidth = 2.5, node_numbers = true,
 plotroute!(ax, r5, sh5, X5; color = :red, linestyle = :dash, linewidth = 2.5, node_numbers = true)
 fig
 ```
+
+# Extended help
+`plotshmt!` is Matlog's `plotshmt`, and `plotshmt!(ax, sh, XY, R)` draws the routes as Matlog's `plotshmt(sh, XY, rte)`
+does. The schematics follow Matlog `pplot`'s `'NumNode'` style.
 """
 function plotshmt! end
 
+# ldlabel is CR 50; its labels are the ones Lectures 5.2 and 5.3 print under the names of their cities, and its examples
+# are Lecture 5.2's three shipments of Ex. 2.
 """
     ldlabel(i, sh) -> String
     ldlabel(sh) -> Vector{String}
 
-The label of the shipments loaded and unloaded at location `i` (CR 50): `"(L"`, the shipments whose origin `sh.b` is
+The label of the shipments loaded and unloaded at location `i`: `"(L"`, the shipments whose origin `sh.b` is
 `i`, joined by commas, then `":U"` and the shipments whose destination `sh.e` is `i`, then `")"`, each list in the order
 of `sh`'s rows; with only one side, `"(L1,2)"` or `"(U3)"`; with neither, `""`. So `"(L1,2:U3)"` loads shipments 1
 and 2 at `i` and unloads shipment 3 there. `ldlabel(sh)` gives the label of every location from 1 to the largest in
-`sh.b` and `sh.e`. Lectures 5.2 and 5.3 print these labels under the names of their cities, as `plotroute!` and
+`sh.b` and `sh.e`. The labels are printed under each city's name, as `plotroute!` and
 `plotshmt!` do with `loads = true`.
 
+# Assumes
+- `sh` has the columns `b` and `e`. Refused with an error otherwise.
+- A location with no shipment has the label `""`. Not checked: a stated meaning.
+
 # Examples
-Lecture 5.2's three shipments of Ex. 2, and one location where shipments are both loaded and unloaded:
+Three shipments, and one location where shipments are both loaded and unloaded:
 
 ```jldoctest
 julia> using DataFrames
@@ -1414,10 +1577,23 @@ julia> ldlabel(7, sh)                   # no shipment begins or ends there
 ```
 """
 function ldlabel(i::Integer, sh)
+    _checkldlabel(sh)
+    return _ldlabel(i, sh)
+end
+
+# `sh` has the columns `b` and `e`.
+_checkldlabel(sh) = (hasproperty(sh, :b) && hasproperty(sh, :e)) ||
+    error("ldlabel: `sh` must have columns `b` and `e`.")
+
+# Internal: `ldlabel(i, sh)`'s body, with no check of `sh` (`ldlabel(sh)` and the plotting functions call it).
+function _ldlabel(i::Integer, sh)
     L, U = findall(==(i), sh.b), findall(==(i), sh.e)
     parts = [isempty(L) ? "" : "L" * join(L, ","), isempty(U) ? "" : "U" * join(U, ",")]
     s = join(filter(!isempty, parts), ":")
     return isempty(s) ? "" : "($s)"
 end
 
-ldlabel(sh) = [ldlabel(i, sh) for i in 1:maximum([sh.b; sh.e]; init = 0)]
+function ldlabel(sh)
+    _checkldlabel(sh)
+    return [_ldlabel(i, sh) for i in 1:maximum([sh.b; sh.e]; init = 0)]
+end

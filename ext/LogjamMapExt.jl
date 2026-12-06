@@ -286,11 +286,14 @@ function _drawmap(target, x::Union{Nothing, AbstractVector{<:Real}, NTuple{2, <:
             error("Unknown region :$region. Use :World, :US, or :CUS")
         end
     else
+        # The coordinates and the expansions are checked once, here (makemap's M-makemap-6 to -8); the box is then made by
+        # mapbbox's unchecked body, which keeps its own checks of the lengths and of a point that is not NaN.
+        Logjam._checkbbox("makemap", x, y, xexpand, yexpand)
         # Calculate map limits based on provided coordinates with optional expansion
-        limits = Logjam.mapbbox(x, y; xexpand=xexpand, yexpand=yexpand)
+        limits = Logjam._mapbbox(x, y; xexpand=xexpand, yexpand=yexpand)
         # Raw (unexpanded) extent for the region-containment check; reuses mapbbox's
         # validation + NaN handling so the all-NaN ArgumentError guard is preserved.
-        limits0 = Logjam.mapbbox(x, y)
+        limits0 = Logjam._mapbbox(x, y)
         # Check if the region falls within the continental U.S. or broader U.S. limits
         if isinbbox(limits0, Logjam.CUS_LIMITS)
             doCountryborder, doUSborder = false, true

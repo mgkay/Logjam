@@ -18,6 +18,13 @@ vector of coordinates per hub, enabling per-hub formatting (e.g., different colo
 - `spoke_xy`: m×2 matrix of spoke coordinates [lon, lat] or [x, y].
 - `tol`: Threshold for nonzero allocation (default: √eps ≈ 1.5e-8).
 
+# Assumes
+- `W` is n×m, `hub_xy` has n rows and `spoke_xy` has m rows, and each of the two has two columns. Refused with an
+  `ArgumentError` otherwise.
+- `tol` is a non-negative number. Refused with an `ArgumentError` otherwise: a negative `tol` would draw a line for
+  every pair, and a `NaN` one none. `tol = Inf` draws no line. Not checked: a stated meaning.
+- `W` holds no `NaN`. Refused with an `ArgumentError` otherwise: a `NaN` entry would draw no line.
+
 # Returns
 - `(X, Y)`: Tuple of `Vector{Vector{Float64}}`, each of length n (one per hub).
   `X[i]` and `Y[i]` contain NaN-separated coordinates for hub i's allocation lines.
@@ -49,12 +56,14 @@ function alloclines(W::AbstractMatrix, hub_xy::AbstractMatrix, spoke_xy::Abstrac
     size(spoke_xy, 1) == m || throw(ArgumentError("spoke_xy must have $m rows to match W"))
     size(hub_xy, 2) == 2 || throw(ArgumentError("hub_xy must be an n×2 matrix"))
     size(spoke_xy, 2) == 2 || throw(ArgumentError("spoke_xy must be an m×2 matrix"))
+    tol >= 0 || throw(ArgumentError("alloclines: `tol` must be a non-negative number; got $tol."))
 
     X = [Float64[] for _ in 1:n]
     Y = [Float64[] for _ in 1:n]
 
     for i in 1:n
         for j in 1:m
+            isnan(W[i, j]) && throw(ArgumentError("alloclines: `W` must not hold NaN; got NaN at ($i, $j)."))
             if abs(W[i, j]) > tol
                 append!(X[i], [hub_xy[i, 1], spoke_xy[j, 1], NaN])
                 append!(Y[i], [hub_xy[i, 2], spoke_xy[j, 2], NaN])

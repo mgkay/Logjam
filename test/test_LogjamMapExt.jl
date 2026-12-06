@@ -1910,3 +1910,26 @@ end
         @test_throws ArgumentError plotroads!(ax, dfN_test, dfL_narrow)
     end
 end
+
+# ==== C5b T2: every new refusal of the map, display, geometry and OpenStreetMap names, by its whole message, and the
+# nearest accepted input compared with the value v0.3.2 returned for it (measured on the v0.3.2 worktree) ====
+@testset "C5b T2: the new refusals and their boundaries (test_LogjamMapExt.jl)" begin
+    xm = [-78.0, -79.0, -80.0]
+    ym = [35.0, 36.0, 35.5]
+    mmlim(r) = (a = r[2]; (Tuple(a.limits[][1]), Tuple(a.limits[][2])))
+    # mm-xnan
+    @test_throws ArgumentError("makemap: `xexpand` must be a finite number greater than -0.5; got NaN.") makemap(xm, ym; xexpand = NaN)
+    @test isequal(mmlim(makemap(xm, ym; xexpand = 0.1)), ((-80.2, -77.8), (34.9, 36.1)))
+    # mm-yinf
+    @test_throws ArgumentError("makemap: `yexpand` must be a finite number greater than -0.5; got Inf.") makemap(xm, ym; yexpand = Inf)
+    @test isequal(mmlim(makemap(xm, ym; yexpand = 1.0e6)), ((-80.6, -77.4), (35.0, 36.0)))
+    # mm-x05
+    @test_throws ArgumentError("makemap: `xexpand` must be a finite number greater than -0.5; got -0.5.") makemap(xm, ym; xexpand = -0.5)
+    @test isequal(mmlim(makemap(xm, ym; xexpand = -0.4)), ((-79.2, -78.8), (34.9, 36.1)))
+    # mm-lat
+    @test_throws ArgumentError("makemap: latitude must be between -90 and 90; got 95.0.") makemap([-78.0, -79.0], [35.0, 95.0])
+    @test isequal(mmlim(makemap([-78.0, -79.0], [35.0, 90.0])), ((-79.3, -77.7), (29.5, 89.99999998509884)))
+    # mm-inf
+    @test_throws ArgumentError("makemap: coordinates must be finite; got Inf.") makemap([-78.0, Inf], [35.0, 36.0])
+    @test isequal(mmlim(makemap([-78.0, 179.0], [35.0, 36.0])), ((-155.1, 180), (34.9, 36.1)))
+end

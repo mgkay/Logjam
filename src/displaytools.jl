@@ -7,21 +7,23 @@
 # The decimal places of `prt`'s `fracdig` and `allfrac`: one integer, or one entry for each column.
 const _DigitSpec = Union{Integer, AbstractVector{<:Integer}, NamedTuple, AbstractDict}
 
+# prt's examples: the utilizations are Lecture 2.7's Code block 18, and the `fracdig = (rmse = 5,)` call is
+# Lecture 2.5's Code block 13.
 """
     prt(X; rows, cols, title, fracdig, allfrac, row_title, str)
 
 Pretty-print a matrix, vector, or DataFrame with smart formatting.
 
 Formatted display with right-aligned columns. Each column is formatted from its own values,
-by the per-column digit rule of MATLOG's `mdisp`: integer columns show 0 decimal places, mixed
+by a per-column digit rule: integer columns show 0 decimal places, mixed
 columns show `fracdig` decimal places (trailing zeros kept, so money keeps its cents), and a
 column of fractions, all values below 1 in magnitude, shows at most `allfrac` decimal places:
-the digits that are zero in every value of the column are dropped ("Ignore all 0 digits in
-column of fractions", `mdisp.m`), so `0.45` and `0.449` print as `0.450` and `0.449`, and `0.5`
+the digits that are zero in every value of the column are dropped, so `0.45` and `0.449` print
+as `0.450` and `0.449`, and `0.5`
 and `0.25` as `0.50` and `0.25`. Exactly: the column prints with the smallest `k` from 1 to
 `allfrac` for which `abs(v) * 10.0^k` equals an integer in floating point for every finite
 value `v` of the column, and with `allfrac` places when there is no such `k`. A `NaN` or `missing`
-in the column leaves it at `allfrac` places, as in `mdisp`, and an `Inf` takes no part. Whole
+in the column leaves it at `allfrac` places, and an `Inf` takes no part. Whole
 parts of 1,000 or more get comma separators, and
 a value of any magnitude prints its own digits (never scientific notation). `NaN` and `missing`
 display as blank, `Inf` and `-Inf` as `Inf` and `-Inf`, a `Bool` as `true` or `false`, and any
@@ -55,6 +57,15 @@ overrides either default.
 
 With `str=true`, returns the formatted table as a string (separator lines stripped)
 instead of printing. Default behavior prints to stdout and returns `nothing`.
+
+# Assumes
+- `rows` has at least one label for each row, and `cols` at least one for each column. Refused with an
+  `ArgumentError` otherwise. Labels beyond the rows or columns are ignored, and an empty list of labels prints the
+  table with none. An empty matrix, vector or frame prints "Empty matrix" whatever its labels.
+- `fracdig` and `allfrac` are one integer or a specification for each column. Refused with an
+  `ArgumentError` otherwise.
+- `NaN`, `Inf` and `missing` entries are printed as text and take no part in a column's places. Not
+  checked: a stated meaning.
 
 # Examples
 ```jldoctest
@@ -91,8 +102,8 @@ prt(DataFrame(site = ["a", "b"], cost = [1234.5, missing], open = [true, false])
      b            false
 ```
 
-A column of fractions shows only the places its values have. These are the utilizations of
-Lecture 2.7's Code block 18, each rounded to three places in the call:
+A column of fractions shows only the places its values have. These are utilizations, each
+rounded to three places in the call:
 
 ```jldoctest
 using DataFrames
@@ -107,9 +118,8 @@ prt(DataFrame(ZIP = [270, 272, 283], util = [0.857, 0.753, 0.691]))
 3  283  0.691
 ```
 
-A specification for each column names the places a column shows. This is Lecture 2.5's Code
-block 13, whose `rmse` column of fractions needs five places to show its fifth digit (without the
-specification it prints `0.0019`):
+A specification for each column names the places a column shows. The `rmse` column of fractions
+here needs five places to show its fifth digit (without the specification it prints `0.0019`):
 
 ```jldoctest
 using DataFrames
@@ -121,6 +131,11 @@ prt(DataFrame(linear = 0.0224, quadratic = 0.449, rmse = 0.00188); fracdig = (rm
 ─────────────────────────────
 1  0.0224      0.449  0.00188
 ```
+
+# Extended help
+The digit rule is the per-column rule of Matlog's `mdisp` (`mdisp.m`): "Ignore all 0 digits in
+column of fractions". As in `mdisp`, a `NaN` or `missing` in a column of fractions leaves it at
+`allfrac` places.
 """
 function prt(X::AbstractMatrix; rows=1:size(X, 1), cols=1:size(X, 2),
              title::AbstractString="", fracdig::_DigitSpec=2, allfrac::_DigitSpec=4,
@@ -131,15 +146,38 @@ function prt(X::AbstractMatrix; rows=1:size(X, 1), cols=1:size(X, 2),
         println("Empty matrix")
         return nothing
     end
+    _checkprtlabels("rows", rows, m, "rows")
+    _checkprtlabels("cols", cols, n, "columns")
+    return _prt_matrix(X; rows=rows, cols=cols, title=title, fracdig=fracdig, allfrac=allfrac,
+                       row_title=row_title, str=str)
+end
+
+# Internal: `prt`'s matrix body, with no check of its labels (the checked methods call it, once per call).
+function _prt_matrix(X::AbstractMatrix; rows, cols, title::AbstractString, fracdig::_DigitSpec,
+                     allfrac::_DigitSpec, row_title::AbstractString, str::Bool)
+    m, n = size(X)
+    if m == 0 || n == 0
+        str && return ""
+        println("Empty matrix")
+        return nothing
+    end
     return _prt_table([view(X, :, j) for j in 1:n], string.(cols), string.(rows),
                       title, row_title, fracdig, allfrac, str)
+end
+
+# Internal: a label vector (`rows` or `cols`) holds at least one label for each of the `n` it labels.
+function _checkprtlabels(name::AbstractString, labels, n::Integer, noun::AbstractString)
+    isempty(labels) || length(labels) >= n || throw(ArgumentError(
+        "prt: `$name` must have one label for each of the $n $noun; got $(length(labels))."))
+    return nothing
 end
 
 function prt(v::AbstractVector; rows=1:length(v), title::AbstractString="",
              fracdig::_DigitSpec=2, allfrac::_DigitSpec=4,
              row_title::AbstractString="", str::Bool=false)
-    prt(reshape(v, :, 1); rows=rows, cols=[""], title=title, fracdig=fracdig, allfrac=allfrac,
-        row_title=row_title, str=str)
+    isempty(v) || _checkprtlabels("rows", rows, length(v), "rows")
+    _prt_matrix(reshape(v, :, 1); rows=rows, cols=[""], title=title, fracdig=fracdig, allfrac=allfrac,
+                row_title=row_title, str=str)
 end
 
 function prt(df::AbstractDataFrame; rows=nothing, title::AbstractString="",
@@ -154,6 +192,7 @@ function prt(df::AbstractDataFrame; rows=nothing, title::AbstractString="",
         println("Empty matrix")
         return nothing
     end
+    rows === nothing || _checkprtlabels("rows", rows, nrow(df), "rows")
     # an all-numeric frame is numbered like a matrix; a frame with text columns is not
     rowlabels = rows === nothing ? (allnumeric ? string.(1:nrow(df)) : String[]) : string.(rows)
     return _prt_table(columns, string.(nms), rowlabels, title, row_title, fracdig, allfrac, str;
@@ -393,6 +432,10 @@ function _formatfixed(v::Real, ndig::Integer; sep::AbstractString=",")
     return (neg ? "-" : "") * _groupdigits(string(whole), sep) * fracstr
 end
 
+# thousands replaces the helpers the lectures wrote by hand: `commafmt(round(Int, x))` (Lecture 1.1), the `usd`
+# helpers (Lectures 2.4, 2.7, 3.2 to 3.4 and 4.4), `com` (Lecture 2.5) and `commas(round(x, digits = 1))`
+# (Lectures 4.1 to 6.3); `"{,}"` is Lecture 1.1's `mnum`. Its examples are Lecture 1.1's `commafmt` comment,
+# Lecture 3.2's `usd` comment, and the one-decimal negative of `commas`.
 """
     thousands(x::Real; digits = 0, sep = ",") -> String
 
@@ -409,16 +452,16 @@ This is the formatter `prt` uses for the numbers in its tables. It returns a `St
 only: a currency symbol is written beside the call, in the text around it.
 
 # Keywords
-- `digits = 0`: decimal places. `0` gives a whole number (`commafmt(round(Int, x))` in Lecture 1.1,
-  the `usd` helpers of Lectures 2.4 and 2.7, `com` of Lecture 2.5); `1` and `2` replace
-  `commas(round(x, digits = 1))` (Lectures 4.1 to 6.3) and `usd(x)` (Lectures 3.2 to 3.4, 4.4).
-- `sep = ","`: the group separator. `"{,}"` is Lecture 1.1's `mnum`, the thousands comma for math
-  mode.
+- `digits = 0`: decimal places. `0` gives a whole number; `1` and `2` give one and two decimals,
+  as `round(x, digits = 1)` and a currency amount are printed.
+- `sep = ","`: the group separator. `"{,}"` is the thousands comma for math mode.
+
+# Assumes
+- `digits` is non-negative. Refused with an `ArgumentError` otherwise.
+- `NaN` and `Inf` print as text. Not checked: a stated meaning.
 
 # Examples
-The three values the course formats by hand: Lecture 1.1's `commafmt` comment, `300000000 -> "300,000,000"`;
-Lecture 3.2's `usd`, whose comment is `1357 -> "1,357"` (here with its two decimals); and the one-decimal negative
-of the form `commas(round(x, digits = 1))` that Lectures 4.1 to 6.3 print.
+Three values: 300000000; 1357 with two decimals; and a one-decimal negative.
 
 ```jldoctest
 thousands(300000000)
@@ -456,6 +499,8 @@ function thousands(x::Real; digits::Integer=0, sep::AbstractString=",")
     return _formatfixed(x, digits; sep=sep)
 end
 
+# snapvals' last example is Lecture 2.7's Code block 2 (the relaxation at node 0); the JuMP methods read
+# the variables as ISE 361 F25 calls it.
 """
     snapvals(x; atol=1e-8) -> Array
     snapvals(x::AbstractArray{<:JuMP.AbstractVariableRef}; atol=1e-8) -> Array
@@ -469,7 +514,7 @@ introduce small numerical artifacts (e.g., 2.9999999997 instead of 3, or
 `atol`, and values that round to zero are set to exactly `0.0`.
 
 **With JuMP and HiGHS loaded** (`using JuMP, HiGHS`, the optimization extension), `snapvals` also takes the
-variables of a solved model and reads their values itself, as ISE 361 F25 calls it: `snapvals(x)` for an array of
+variables of a solved model and reads their values itself: `snapvals(x)` for an array of
 variables is `snapvals(value.(x))`, and for one variable it is that variable's value snapped, a `Float64`.
 `snapvals(value.(x))` keeps working and returns the same.
 
@@ -483,6 +528,11 @@ can violate the associated constraint by a large amount.
   JuMP variable or an array of them (`x[i=1:m, j=1:t]`, or a `DenseAxisArray`).
 - `atol`: Tolerance for snapping (default: `1e-8`).
 
+# Assumes
+- `atol` is a non-negative number. Refused with an error otherwise: a negative `atol` would make
+  `isapprox` use its relative default, and a `NaN` one would snap nothing. `atol = Inf` rounds every value to its
+  nearest whole number. Not checked: a stated meaning.
+
 # Example
 ```jldoctest
 snapvals([2.9999999997, 1e-12, 0.5])
@@ -495,7 +545,7 @@ snapvals([2.9999999997, 1e-12, 0.5])
  0.5
 ```
 
-On a solved model's variables, Lecture 2.7's Code block 2, the relaxation at node 0 of its branch and bound (shown,
+On a solved model's variables, the relaxation at the root of a branch and bound (shown,
 not run when the manual is built: the manual's environment does not load JuMP and HiGHS):
 
 ```julia-repl
@@ -519,6 +569,12 @@ julia> snapvals(x₂)
 ```
 """
 function snapvals(x; atol::Real=1e-8)
+    atol >= 0 || error("snapvals: `atol` must be a non-negative number; got $atol.")
+    return _snapvals(x, atol)
+end
+
+# Internal: `snapvals`' body, with no check of `atol` (a caller that has checked it, or passes the default).
+function _snapvals(x, atol::Real)
     arr = Array(x)
     return map(arr) do v
         r = round(v)

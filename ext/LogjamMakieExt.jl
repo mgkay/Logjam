@@ -451,7 +451,7 @@ function _place(ds::Vector{_Drawing}; prefer = :outward, xy = nothing, maxgap = 
     # preference: distance, and the side
     pref = zeros(n, K)
     sidepref = if prefer === :outward && xy !== nothing
-        al = Logjam.aligntext(xy[1], xy[2])
+        al = Logjam._aligntextpts(xy[1], xy[2])
         A = n == 1 ? [al[1].second] : al[1].second
         [_dirof(a) === nothing ? 2 : _dirof(a) for a in A]
     else
@@ -755,20 +755,45 @@ function _route_xy!(ax, x, y; color, linewidth, linestyle, arrows, arrow_at, arr
     return _drawroute!(ax, x, y, _xylegs(x, y, arrow_every); color, linewidth, linestyle, arrows, arrow_at, arrow_size)
 end
 
+# The route checks of `plotroute!` and `plotshmt!` (M-plotroute!-5 to -7, M-plotshmt!-5), made once per route at the
+# public method's entry, so that every drawing body after it reads the route with the unchecked `Logjam._rte2loc`: each
+# shipment appears exactly twice and is a row of `sh` (`Logjam._isorigin_twice` under the plotting function's name, with
+# the wording of `rte2loc`'s), each location of its location sequence (the truck's too) is a row of `XY`, and, with `P`,
+# a row of `P`, each leg's `P[a]` holding both of its ends.
+function _checkroute(fn, rte, sh, XY, tr, P)
+    isL = Logjam._isorigin_twice(fn, rte, size(sh, 1))
+    loc = Int.(Logjam._rte2loc(rte, sh.b, sh.e, something(tr, (;)), isL))
+    nxy = size(XY, 1)
+    for l in loc
+        1 <= l <= nxy || throw(ArgumentError("$fn: location $l is outside the $nxy rows of `XY`."))
+    end
+    if P !== nothing
+        for k in 1:length(loc)-1
+            a, b = loc[k], loc[k+1]
+            1 <= a <= length(P) || throw(ArgumentError("$fn: location $a is outside the $(length(P)) parent vectors of `P`."))
+            n = length(P[a])
+            for l in (a, b)
+                1 <= l <= n || throw(ArgumentError("$fn: location $l is not a node of `P[$a]` (1 to $n)."))
+            end
+        end
+    end
+    return nothing
+end
+
 function _route_rte!(ax, rte, sh, XY; tr, P, color, linewidth, linestyle, arrows, arrow_at, arrow_size, arrow_every)
     size(XY, 2) == 2 || throw(ArgumentError("XY must have two columns (LON, LAT), one row for each location; got $(size(XY, 2))"))
-    loc = Int.(Logjam.rte2loc(rte, sh, something(tr, (;))))
+    loc = Int.(Logjam._rte2loc(rte, sh.b, sh.e, something(tr, (;))))
     if P === nothing
         return _route_xy!(ax, XY[loc, 1], XY[loc, 2]; color, linewidth, linestyle, arrows, arrow_at, arrow_size, arrow_every)
     end
     _checkarrows(arrow_at, arrow_every)
     legs = Tuple{Vector{Float64}, Vector{Float64}}[]
     for k in 1:length(loc)-1                  # an arrowhead on each leg traced along the network
-        path = Logjam.tracepath(P, loc[k], loc[k+1])
+        path = Logjam._tracepath(P[loc[k]], loc[k], loc[k+1])
         lx, ly = Float64.(XY[path, 1]), Float64.(XY[path, 2])
         ((k - 1) % arrow_every == 0 && !(all(==(lx[1]), lx) && all(==(ly[1]), ly))) && push!(legs, (lx, ly))
     end
-    path = length(loc) >= 2 ? Logjam.tracepath(P, loc) : Int[]     # the line: the legs end to end, a junction one node
+    path = length(loc) >= 2 ? Logjam._tracepathseq(P, loc) : Int[]     # the line: the legs end to end, a junction one node
     return _drawroute!(ax, Float64.(XY[path, 1]), Float64.(XY[path, 2]), legs; color, linewidth, linestyle, arrows, arrow_at, arrow_size)
 end
 
@@ -831,7 +856,7 @@ end
 # `citylabel` writes it (`City[i] * "\n" * ldlabel(i, sh)`); "" for a stop with neither, which gets no label.
 function _stoplabel(i, sh, names, loads)
     nm = names === nothing ? "" : string(names[i])
-    ld = loads ? Logjam.ldlabel(i, sh) : ""
+    ld = loads ? Logjam._ldlabel(i, sh) : ""
     return isempty(nm) ? ld : isempty(ld) ? nm : nm * "\n" * ld
 end
 
@@ -876,7 +901,7 @@ function _numbers!(ax, R, sh, XY, tr, txt, cols)
     tl = _trucklocs(tr)
     cx, cy = Float64[], Float64[]
     for (k, r) in enumerate(R)
-        loc = Int.(Logjam.rte2loc(r, sh, something(tr, (;))))
+        loc = Int.(Logjam._rte2loc(r, sh.b, sh.e, something(tr, (;))))
         isempty(loc) && throw(ArgumentError("route $k visits no location, so it has no place for its number"))
         s = filter(l -> !(l in tl), loc)
         isempty(s) && (s = loc)
@@ -905,6 +930,7 @@ function Logjam.plotroute!(ax, rte::AbstractVector{<:Integer}, sh::AbstractDataF
                            arrow_every::Integer = 1, names = nothing, loads::Bool = false,
                            bend::Union{Real, AbstractVector{<:Real}} = 0, bend_at::Union{Real, AbstractVector{<:Real}} = 0.5,
                            node_numbers::Bool = false, node_size::Real = 22, label = nothing)
+    _checkroute("plotroute!", rte, sh, XY, tr, P)
     if node_numbers || label !== nothing || bend isa AbstractVector || bend != 0 || bend_at isa AbstractVector ||
        bend_at != 0.5
         return _schematic_route!(ax, rte, sh, XY; tr, P, color, linewidth, linestyle, arrows, arrow_at, arrow_size,
@@ -914,7 +940,7 @@ function Logjam.plotroute!(ax, rte::AbstractVector{<:Integer}, sh::AbstractDataF
     labeled = names !== nothing || loads
     if labeled
         size(XY, 2) == 2 || throw(ArgumentError("XY must have two columns (LON, LAT), one row for each location; got $(size(XY, 2))"))
-        stops = unique(Int.(Logjam.rte2loc(rte, sh, something(tr, (;)))))
+        stops = unique(Int.(Logjam._rte2loc(rte, sh.b, sh.e, something(tr, (;)))))
         _checklabels(ax, stops, names, "plotroute!")
     end
     h = _route_rte!(ax, rte, sh, XY; tr, P, color, linewidth, linestyle, arrows, arrow_at, arrow_size, arrow_every)
@@ -928,10 +954,13 @@ function Logjam.plotroute!(ax, R::AbstractVector{<:AbstractVector{<:Integer}}, s
                            tr = nothing, P = nothing, colors = Makie.wong_colors(), linewidth = 2, linestyle = :solid,
                            arrows::Bool = true, arrow_at::Real = 0.55, arrow_size::Real = 12, arrow_every::Integer = 1,
                            names = nothing, loads::Bool = false, number = false)
+    for r in R
+        _checkroute("plotroute!", r, sh, XY, tr, P)
+    end
     labeled, numbered = names !== nothing || loads, number !== false
     if labeled || numbered
         size(XY, 2) == 2 || throw(ArgumentError("XY must have two columns (LON, LAT), one row for each location; got $(size(XY, 2))"))
-        stops = unique(reduce(vcat, [Int.(Logjam.rte2loc(r, sh, something(tr, (;)))) for r in R]; init = Int[]))
+        stops = unique(reduce(vcat, [Int.(Logjam._rte2loc(r, sh.b, sh.e, something(tr, (;)))) for r in R]; init = Int[]))
         _checklabels(ax, stops, names, "plotroute!")
         txt = numbered ? _numbertexts(number, length(R)) : String[]
     end
@@ -1032,11 +1061,18 @@ function Logjam.plotshmt!(ax, sh::AbstractDataFrame, XY::AbstractMatrix{<:Real},
     _checkarrows(arrow_at, arrow_every)
     istruck = tr !== nothing && (haskey(tr, :b) || haskey(tr, :e))
     asroute = [istruck ? !isempty(r) : length(r) > 2 for r in R]
+    for (k, r) in enumerate(R)             # M-plotshmt!-5 and -6, once per entry, before anything is drawn
+        if asroute[k]
+            _checkroute("plotshmt!", r, sh, XY, tr, nothing)
+        elseif length(r) == 2              # a single-shipment route draws its first shipment, which must be a row of `sh`
+            1 <= r[1] <= size(sh, 1) || throw(ArgumentError(Logjam._rows_msg("plotshmt!", r[1], size(sh, 1))))
+        end
+    end
     single = [r[1] for (k, r) in enumerate(R) if !asroute[k] && length(r) == 2]
     Rm = R[asroute]
     labeled = names !== nothing || loads
     if labeled
-        seq = [asroute[k] ? Int.(Logjam.rte2loc(r, sh, something(tr, (;)))) : (length(r) == 2 ? [sh.b[r[1]], sh.e[r[1]]] : Int[])
+        seq = [asroute[k] ? Int.(Logjam._rte2loc(r, sh.b, sh.e, something(tr, (;)))) : (length(r) == 2 ? [sh.b[r[1]], sh.e[r[1]]] : Int[])
                for (k, r) in enumerate(R)]
         stops = unique(reduce(vcat, seq; init = Int[]))
         _checklabels(ax, stops, names, "plotshmt!")
@@ -1451,7 +1487,7 @@ end
 function _schematic_route!(ax, rte, sh, XY; tr, P, color, linewidth, linestyle, arrows, arrow_at, arrow_size,
                            arrow_every, names, loads, bend, bend_at, node_numbers, node_size, label)
     size(XY, 2) == 2 || throw(ArgumentError("XY must have two columns (LON, LAT), one row for each location; got $(size(XY, 2))"))
-    loc = Int.(Logjam.rte2loc(rte, sh, something(tr, (;))))
+    loc = Int.(Logjam._rte2loc(rte, sh.b, sh.e, something(tr, (;))))
     nl = max(length(loc) - 1, 0)
     _checkbows(bend, bend_at, nl, "plotroute!", "leg")
     P === nothing || all(==(0), bend isa AbstractVector ? bend : (bend,)) ||
@@ -1470,7 +1506,7 @@ function _schematic_route!(ax, rte, sh, XY; tr, P, color, linewidth, linestyle, 
             push!(legs, _bowleg((Float64(XY[a, 1]), Float64(XY[a, 2])), (Float64(XY[b, 1]), Float64(XY[b, 2])),
                                 _each(bend, k), _each(bend_at, k)))
         else
-            path = Logjam.tracepath(P, a, b)
+            path = Logjam._tracepath(P[a], a, b)
             push!(legs, (Float64.(XY[path, 1]), Float64.(XY[path, 2])))
         end
     end

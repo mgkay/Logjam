@@ -149,3 +149,17 @@ using SparseArrays
         @test length(X[2]) == 3  # hub 2 → spoke 2
     end
 end
+
+# ==== C5b T2: every new refusal of the map, display, geometry and OpenStreetMap names, by its whole message, and the
+# nearest accepted input compared with the value v0.3.2 returned for it (measured on the v0.3.2 worktree) ====
+@testset "C5b T2: the new refusals and their boundaries (test_geomtools.jl)" begin
+    # alc-tolneg
+    @test_throws ArgumentError("alloclines: `tol` must be a non-negative number; got -1.0.") alloclines([1.0 0.0; 0.0 1.0], [0.0 0.0; 1.0 1.0], [0.5 0.5; 2.0 2.0]; tol = -1.0)
+    @test isequal(alloclines([1.0 0.0; 0.0 1.0], [0.0 0.0; 1.0 1.0], [0.5 0.5; 2.0 2.0]; tol = 0.0), ([[0.0, 0.5, NaN], [1.0, 2.0, NaN]], [[0.0, 0.5, NaN], [1.0, 2.0, NaN]]))
+    # alc-tolnan
+    @test_throws ArgumentError("alloclines: `tol` must be a non-negative number; got NaN.") alloclines([1.0 0.0; 0.0 1.0], [0.0 0.0; 1.0 1.0], [0.5 0.5; 2.0 2.0]; tol = NaN)
+    @test isequal(alloclines([1.0 0.0; 0.0 1.0], [0.0 0.0; 1.0 1.0], [0.5 0.5; 2.0 2.0]; tol = Inf), ([Float64[], Float64[]], [Float64[], Float64[]]))
+    # alc-wnan
+    @test_throws ArgumentError("alloclines: `W` must not hold NaN; got NaN at (1, 2).") alloclines([1.0 NaN; 0.0 1.0], [0.0 0.0; 1.0 1.0], [0.5 0.5; 2.0 2.0])
+    @test isequal(alloclines([1.0 0.0; 0.0 1.0], [0.0 0.0; 1.0 1.0], [0.5 0.5; 2.0 2.0]), ([[0.0, 0.5, NaN], [1.0, 2.0, NaN]], [[0.0, 0.5, NaN], [1.0, 2.0, NaN]]))
+end

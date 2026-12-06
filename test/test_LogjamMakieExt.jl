@@ -1026,3 +1026,45 @@ end
                                               P = [[0, 1], [2, 0]], bend = 0.2)                # P traces its legs
     end
 end
+
+# ==== C5b T2: every new refusal of the map, display, geometry and OpenStreetMap names, by its whole message, and the
+# nearest accepted input compared with the value v0.3.2 returned for it (measured on the v0.3.2 worktree) ====
+@testset "C5b T2: the new refusals and their boundaries (test_LogjamMakieExt.jl)" begin
+    shp = DataFrame(b = [1, 2, 3], e = [2, 3, 1])
+    XYp = [0.0 0.0; 1.0 0.0; 0.5 1.0]
+    P3 = [[0, 1, 2], [3, 0, 2], [3, 1, 0]]
+    P3_short = [[0, 1, 2], [3, 0, 2]]
+    P3_node = [[0, 1, 2], [3, 0], [3, 1, 0]]
+    rtp = [1, 2, 1, 3, 2, 3]
+    pxy(h) = [(Float64(q[1]), Float64(q[2])) for q in h.lines[1][]]
+    pxyr(h) = [(Float64(q[1]), Float64(q[2])) for q in h.lines[1][1][]]
+    psum(h) = (length(h.routes), pxy(h))
+    axp() = Axis(Figure()[1, 1])
+    # pr-xy
+    @test_throws ArgumentError("plotroute!: location 3 is outside the 2 rows of `XY`.") plotroute!(axp(), rtp, shp, XYp[1:2, :])
+    @test isequal(pxy(plotroute!(axp(), rtp, shp, XYp)), [(0.0, 0.0), (1.0, 0.0), (1.0, 0.0), (0.5, 1.0), (0.5, 1.0), (0.0, 0.0)])
+    # pr-R
+    @test_throws ArgumentError("plotroute!: location 3 is outside the 2 rows of `XY`.") plotroute!(axp(), [[1, 1], [2, 3, 2, 3]], shp, XYp[1:2, :])
+    @test isequal(pxyr(plotroute!(axp(), [[1, 1], [2, 3, 2, 3]], shp, XYp)), [(0.0, 0.0), (1.0, 0.0)])
+    # pr-tr
+    @test_throws ArgumentError("plotroute!: location 9 is outside the 3 rows of `XY`.") plotroute!(axp(), [1, 1], shp, XYp; tr = (b = [9], e = [1]))
+    @test isequal(pxy(plotroute!(axp(), [1, 1], shp, XYp; tr = (b = [3], e = [1]))), [(0.5, 1.0), (0.0, 0.0), (1.0, 0.0), (0.0, 0.0)])
+    # pr-Pshort
+    @test_throws ArgumentError("plotroute!: location 3 is outside the 2 parent vectors of `P`.") plotroute!(axp(), rtp, shp, XYp; P = P3_short)
+    @test isequal(pxy(plotroute!(axp(), rtp, shp, XYp; P = P3)), [(0.0, 0.0), (1.0, 0.0), (0.5, 1.0), (0.0, 0.0)])
+    # pr-Pnode
+    @test_throws ArgumentError("plotroute!: location 3 is not a node of `P[2]` (1 to 2).") plotroute!(axp(), rtp, shp, XYp; P = P3_node)
+    @test isequal(pxy(plotroute!(axp(), rtp, shp, XYp; P = P3)), [(0.0, 0.0), (1.0, 0.0), (0.5, 1.0), (0.0, 0.0)])
+    # pr-rows
+    @test_throws ArgumentError("plotroute!: shipment 9 of `rte` is not a row of `sh` (1:3).") plotroute!(axp(), [1, 2, 1, 9, 2, 9], shp, XYp)
+    @test isequal(pxy(plotroute!(axp(), rtp, shp, XYp)), [(0.0, 0.0), (1.0, 0.0), (1.0, 0.0), (0.5, 1.0), (0.5, 1.0), (0.0, 0.0)])
+    # ps-tr
+    @test_throws ArgumentError("plotshmt!: location 9 is outside the 3 rows of `XY`.") plotshmt!(axp(), shp, XYp, [[1, 1]]; tr = (b = [1], e = [9]))
+    @test isequal(psum(plotshmt!(axp(), shp, XYp, [[1, 1]]; tr = (b = [1], e = [3]))), (2, Tuple{Float64, Float64}[]))
+    # ps-row
+    @test_throws ArgumentError("plotshmt!: shipment 7 of `rte` is not a row of `sh` (1:3).") plotshmt!(axp(), shp, XYp, [[7, 7]])
+    @test isequal(psum(plotshmt!(axp(), shp, XYp, [[3, 3]])), (2, [(0.5, 1.0), (0.0, 0.0), (NaN, NaN)]))
+    # ps-route
+    @test_throws ArgumentError("plotshmt!: shipment 9 of `rte` is not a row of `sh` (1:3).") plotshmt!(axp(), shp, XYp, [[1, 2, 1, 9, 2, 9]])
+    @test isequal(psum(plotshmt!(axp(), shp, XYp, [rtp])), (2, Tuple{Float64, Float64}[]))
+end

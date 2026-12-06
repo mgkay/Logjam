@@ -660,3 +660,100 @@ const WP7B_SH = [
         @test sort(Ls) == 1:k && sort(Us) == 1:k
     end
 end
+
+# ==== C5b T2: every new refusal of the map, display, geometry and OpenStreetMap names, by its whole message, and the
+# nearest accepted input compared with the value v0.3.2 returned for it (measured on the v0.3.2 worktree) ====
+@testset "C5b T2: the new refusals and their boundaries (test_maptools.jl)" begin
+    # al-len
+    @test_throws ErrorException("aligntext: `x` and `y` must have the same length; got 3 and 2.") aligntext([0.0, 1.0, 2.0], [0.0, 1.0])
+    @test isequal(aligntext([0.0, 1.0], [0.0, 1.0]), (:align => [(:left, :bottom), (:right, :top)], :offset => Tuple{Real, Real}[(1, 1), (-1, -1)]))
+    # al-len2
+    @test_throws ErrorException("aligntext: `x` and `y` must have the same length; got 2 and 3.") aligntext([0.0, 1.0], [0.0, 1.0, 5.0])
+    @test isequal(aligntext([0.0, 1.0], [0.0, 1.0]), (:align => [(:left, :bottom), (:right, :top)], :offset => Tuple{Real, Real}[(1, 1), (-1, -1)]))
+    # al-nan2
+    @test_throws ErrorException("aligntext: coordinates must be finite; got NaN at 2.") aligntext([0.0, NaN], [0.0, 1.0])
+    @test isequal(aligntext([0.0, 1.0], [0.0, 1.0]), (:align => [(:left, :bottom), (:right, :top)], :offset => Tuple{Real, Real}[(1, 1), (-1, -1)]))
+    # al-nan2y
+    @test_throws ErrorException("aligntext: coordinates must be finite; got NaN at 2.") aligntext([0.0, 1.0], [0.0, NaN])
+    @test isequal(aligntext([0.0, 1.0], [0.0, 1.0]), (:align => [(:left, :bottom), (:right, :top)], :offset => Tuple{Real, Real}[(1, 1), (-1, -1)]))
+    # al-nan3
+    @test_throws ErrorException("aligntext: coordinates must be finite; got NaN at 3.") aligntext([0.0, 1.0, NaN], [0.0, 1.0, 1.0])
+    @test isequal(aligntext([0.0, 1.0, 2.0], [0.0, 1.0, 1.0]), (:align => [(:right, :top), (:right, :bottom), (:left, :center)], :offset => Tuple{Real, Real}[(-1, -1), (-1, 1), (4, 0)]))
+    # al-nan4
+    @test_throws ErrorException("aligntext: coordinates must be finite; got NaN at 4.") aligntext([0.0, 1.0, 2.0, NaN], [0.0, 1.0, 0.5, 1.0])
+    @test isequal(aligntext([0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 0.5, 1.0]), (:align => [(:right, :top), (:right, :bottom), (:center, :top), (:left, :bottom)], :offset => Tuple{Real, Real}[(-1, -1), (-1, 1), (0, -3), (1, 1)]))
+    # al-inf2
+    @test_throws ErrorException("aligntext: coordinates must be finite; got Inf at 2.") aligntext([0.0, Inf], [0.0, 1.0])
+    @test isequal(aligntext([0.0, 1.0e300], [0.0, 1.0]), (:align => [(:left, :center), (:right, :center)], :offset => Tuple{Real, Real}[(4, 0), (-4, 0)]))
+    # al-inf3
+    @test_throws ErrorException("aligntext: coordinates must be finite; got Inf at 3.") aligntext([0.0, 1.0, Inf], [0.0, 1.0, 1.0])
+    @test isequal(aligntext([0.0, 1.0, 2.0], [0.0, 1.0, 1.0]), (:align => [(:right, :top), (:right, :bottom), (:left, :center)], :offset => Tuple{Real, Real}[(-1, -1), (-1, 1), (4, 0)]))
+    # al-idx6
+    @test_throws ErrorException("aligntext: `idx` must be within 1 to 4; got 6.") aligntext([0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 0.0, 1.0]; idx = [6])
+    @test isequal(aligntext([0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 0.0, 1.0]; idx = [4]), (:align => [(:left, :bottom)], :offset => Tuple{Real, Real}[(1, 1)]))
+    # al-idx0
+    @test_throws ErrorException("aligntext: `idx` must be within 1 to 4; got 0.") aligntext([0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 0.0, 1.0]; idx = 0)
+    @test isequal(aligntext([0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 0.0, 1.0]; idx = 1), (:align => (:right, :top), :offset => (-1, -1)))
+    # mb-lat95
+    @test_throws ArgumentError("mapbbox: latitude must be between -90 and 90; got 95.0.") mapbbox([0.0, 1.0], [10.0, 95.0])
+    @test isequal(mapbbox([0.0, 1.0], [10.0, 90.0]), ((0.0, 1.0), (10.0, 89.99999998509884)))
+    # mb-lat-100
+    @test_throws ArgumentError("mapbbox: latitude must be between -90 and 90; got -100.0.") mapbbox([0.0, 1.0], [-100.0, 50.0])
+    @test isequal(mapbbox([0.0, 1.0], [-90.0, 50.0]), ((0.0, 1.0), (-89.99999998509884, 50.0)))
+    # mb-inf
+    @test_throws ArgumentError("mapbbox: coordinates must be finite; got Inf.") mapbbox([0.0, Inf], [10.0, 50.0])
+    @test isequal(mapbbox([0.0, 1.0e300], [10.0, 50.0]), ((0.0, 180), (10.0, 50.0)))
+    # mb-xnan
+    @test_throws ArgumentError("mapbbox: `xexpand` must be a finite number greater than -0.5; got NaN.") mapbbox([0.0, 1.0], [10.0, 50.0]; xexpand = NaN)
+    @test isequal(mapbbox([0.0, 1.0], [10.0, 50.0]; xexpand = 0.1), ((-0.1, 1.1), (10.0, 50.0)))
+    # mb-xinf
+    @test_throws ArgumentError("mapbbox: `xexpand` must be a finite number greater than -0.5; got Inf.") mapbbox([0.0, 1.0], [10.0, 50.0]; xexpand = Inf)
+    @test isequal(mapbbox([0.0, 1.0], [10.0, 50.0]; xexpand = 1.0e6), ((-180, 180), (10.0, 50.0)))
+    # mb-x05
+    @test_throws ArgumentError("mapbbox: `xexpand` must be a finite number greater than -0.5; got -0.5.") mapbbox([0.0, 1.0], [10.0, 50.0]; xexpand = -0.5)
+    @test isequal(mapbbox([0.0, 1.0], [10.0, 50.0]; xexpand = -0.4), ((0.4, 0.6), (10.0, 50.0)))
+    # mb-x06
+    @test_throws ArgumentError("mapbbox: `xexpand` must be a finite number greater than -0.5; got -0.6.") mapbbox([0.0, 1.0], [10.0, 50.0]; xexpand = -0.6)
+    @test isequal(mapbbox([0.0, 1.0], [10.0, 50.0]; xexpand = -0.4), ((0.4, 0.6), (10.0, 50.0)))
+    # mb-ynan
+    @test_throws ArgumentError("mapbbox: `yexpand` must be a finite number greater than -0.5; got NaN.") mapbbox([0.0, 1.0], [10.0, 50.0]; yexpand = NaN)
+    @test isequal(mapbbox([0.0, 1.0], [10.0, 50.0]; yexpand = 0.1), ((0.0, 1.0), (6.0, 54.0)))
+    # mb-y05
+    @test_throws ArgumentError("mapbbox: `yexpand` must be a finite number greater than -0.5; got -0.5.") mapbbox([0.0, 1.0], [10.0, 50.0]; yexpand = -0.5)
+    @test isequal(mapbbox([0.0, 1.0], [10.0, 50.0]; yexpand = -0.4), ((0.0, 1.0), (26.0, 34.0)))
+    # mb-boxinf
+    @test_throws ArgumentError("mapbbox: coordinates must be finite; got Inf.") mapbbox(((0.0, Inf), (10.0, 50.0)))
+    @test isequal(mapbbox(((0.0, 1.0e300), (10.0, 50.0))), ((0.0, 180), (10.0, 50.0)))
+    # mb-boxlat
+    @test_throws ArgumentError("mapbbox: latitude must be between -90 and 90; got 95.0.") mapbbox(((0.0, 1.0), (10.0, 95.0)))
+    @test isequal(mapbbox(((0.0, 1.0), (10.0, 90.0))), ((0.0, 1.0), (10.0, 89.99999998509884)))
+    # mb-namenan
+    @test_throws ArgumentError("mapbbox: `xexpand` must be a finite number greater than -0.5; got NaN.") mapbbox("Wake"; state = :NC, xexpand = NaN)
+    @test isequal(mapbbox("Wake"; state = :NC, xexpand = 0.1), ((-79.04563514249527, -78.20331531536843), (35.52318408209017, 36.080417439618664)))
+    # mb-name06
+    @test_throws ArgumentError("mapbbox: `yexpand` must be a finite number greater than -0.5; got -0.6.") mapbbox("Wake"; state = :NC, yexpand = -0.6)
+    @test isequal(mapbbox("Wake"; state = :NC, yexpand = -0.4), ((-78.97544182356803, -78.27350863429567), (35.74607742510157, 35.857524096607264)))
+    # mb-statenan
+    @test_throws ArgumentError("mapbbox: `xexpand` must be a finite number greater than -0.5; got NaN.") mapbbox(:NC; xexpand = NaN)
+    @test isequal(mapbbox(:NC; xexpand = 0.1), ((-85.1796827157215, -74.56186690310341), (33.83475348148144, 36.59546374424785)))
+    # ldl-1
+    @test_throws ErrorException("ldlabel: `sh` must have columns `b` and `e`.") ldlabel(1, (x = [1], y = [2]))
+    @test isequal(ldlabel(1, (b = [1], e = [2])), "(L1)")
+    # ldl-2
+    @test_throws ErrorException("ldlabel: `sh` must have columns `b` and `e`.") ldlabel((x = [1],))
+    @test isequal(ldlabel((b = [1], e = [2])), ["(L1)", "(U1)"])
+end
+
+# ==== C5b: two behaviours the brief's Sec. 4 item 11 leaves as they are, pinned at v0.3.2's measured values ====
+@testset "C5b: aligntext on collinear points and mapbbox's latitude clamp are unchanged" begin
+    @test isequal(aligntext([0.0, 1.0, 2.0], [0.0, 0.0, 0.0]),
+                  (:align => [(:right, :center), (:center, :bottom), (:left, :center)],
+                   :offset => Tuple{Real, Real}[(-4, 0), (0, 3), (4, 0)]))
+    @test isequal(aligntext([0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 2.0, 3.0]),
+                  (:align => [(:right, :top), (:left, :top), (:left, :top), (:left, :bottom)],
+                   :offset => Tuple{Real, Real}[(-1, -1), (1, -1), (1, -1), (1, 1)]))
+    @test isequal(aligntext([0.0, 1.0, 2.0, 3.0, 4.0], [1.0, 1.0, 1.0, 1.0, 1.0]),
+                  (:align => [(:right, :center), (:center, :bottom), (:center, :bottom), (:center, :bottom), (:left, :center)],
+                   :offset => Tuple{Real, Real}[(-4, 0), (0, 3), (0, 3), (0, 3), (4, 0)]))
+    @test mapbbox([0.0, 1.0], [10.0, 50.0]; yexpand = 3.0) == ((0.0, 1.0), (10.0, 50.0))
+end

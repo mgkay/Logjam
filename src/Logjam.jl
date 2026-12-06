@@ -22,7 +22,7 @@ and their names:
   `usrdnodemap`, `loc2lonlat`, `lonlat2loc`, `lonlat`.
 - **Maps and plots:** `makemap` and `plotroads!` (GeoMakie); `plotroute!`, `plotshmt!` and `aligntext(ax, x, y,
   labels)` (Makie, which CairoMakie loads); `mapbbox`, `aligntext(x, y)`, `alloclines` and `ldlabel` (core); `dcf`
-  (deprecated, removed in v0.4.0); and the constants `WORLD_LIMITS`, `US_LIMITS`, `CUS_LIMITS`.
+  (deprecated); and the constants `WORLD_LIMITS`, `US_LIMITS`, `CUS_LIMITS`.
 - **Display:** `prt`, `snapvals`, `thousands`.
 - **Public, not exported** (called as `Logjam.name`, so a script's own function of the name does not collide):
   `scanTW`, `usstates`, the inventory measures `poissoncdf`, `pi0`, `qbar` and `poissarr`, `shtr`, the `sh` and
@@ -112,7 +112,7 @@ export rtesegsum    # what is on board over each segment of a route (CR 53); `rt
 export rte2idx, sh2rte        # the shipments of a route; a route of its own for each shipment on none (CR 53)
 
 # Public API (accessible as Logjam.func, not auto-imported into namespace)
-public scanTW    # Lecture 5.3's time-window scan (routetools.jl), the implementation rung of a model; not exported, so the lecture's own `scanTW` does not collide (CR 42, D10)
+public scanTW    # Logjam's time-window scan (routetools.jl); public and not exported, so a script's own function named `scanTW` does not collide with it (CR 42, D10)
 public usstates    # the state borders as NaN-separated polylines (maptools.jl); Lecture 5.1 and four Lecture 2.2 generators call it qualified (C12, V6); not exported, so it does not collide with `usstate`
 public _osm_cache_path, _osm_snap_bbox    # the tile files and the tile of a box (osmtools.jl); Lecture 4.2's data generator reports its boxes' tiles with them, so they are public (S18)
 public shtr    # the sh and tr contract (transtools.jl): its docstring is the contract, so ?Logjam.shtr shows it, and its value lists the fields (B11; the name provisional, D7)
@@ -141,10 +141,10 @@ include("invtools.jl")     # the inventory measures of Lectures 6.2 and 6.3 (E1)
 Display the current figure, as `display(current_figure())` does. Requires `using CairoMakie, GeoMakie`.
 
 !!! warning "Deprecated"
-    `dcf` is deprecated in v0.3.1 and is removed in v0.4.0. End a notebook or VS Code cell with the figure itself,
-    `fig`, which displays it, or call `display(current_figure())` where a figure is shown from inside a loop or a
-    function. `dcf()` still displays the figure and calls `Base.depwarn`, whose message prints only when Julia runs
-    with `--depwarn=yes` (as `Pkg.test` does).
+    `dcf` is deprecated. End a notebook or VS Code cell with the figure itself, `fig`, which displays it, or call
+    `display(current_figure())` where a figure is shown from inside a loop or a function. `dcf()` still displays the
+    figure and calls `Base.depwarn`, whose message prints only when Julia runs with `--depwarn=yes` (as `Pkg.test`
+    does).
 
 # Example
 In place of `dcf()`:
@@ -155,6 +155,9 @@ fig, ax = makemap(region = :CUS)
 fig                              # the cell's last value: the figure is displayed
 display(current_figure())        # the same, from inside a loop or a function
 ```
+
+# Extended help
+`dcf` was deprecated in v0.3.1 and is removed in v0.4.0.
 """
 function dcf end
 

@@ -85,7 +85,7 @@ function Logjam.binpack(v::AbstractVector{<:Real}, V::Real; tlim::Real = 60.0, g
     @constraint(bp, assignment[j ∈ M],     # (b)
                 sum(x[i, j] for i ∈ M) == 1)
     optimize!(bp)
-    xᵒ, yᵒ = snapvals(value.(x)), snapvals(value.(y))
+    xᵒ, yᵒ = Logjam._snapvals(value.(x), 1e-8), Logjam._snapvals(value.(y), 1e-8)
     used = findall(==(1.0), yᵒ)
     bins = [findall(==(1.0), xᵒ[i, :]) for i ∈ used]
     res = (bins = bins, used = Int(objective_value(bp)),

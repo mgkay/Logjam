@@ -1028,7 +1028,7 @@ function cropnetwork(nodes::AbstractDataFrame, links::AbstractDataFrame, x, y;
     _checkcrop(nodes, links, (src_col, dst_col, node_col, x_col, y_col), xexpand, yexpand, x, y)
     c = _netcols(nodes, links; src_col, dst_col, node_col, x_col, y_col)
     # Get bounding box with expansion
-    return _cropbox(nodes, links, mapbbox(x, y; xexpand=xexpand, yexpand=yexpand), c)
+    return _cropbox(nodes, links, _mapbbox(x, y; xexpand=xexpand, yexpand=yexpand), c)
 end
 
 """
@@ -1071,7 +1071,7 @@ function cropnetwork(nodes::AbstractDataFrame, links::AbstractDataFrame,
                      y_col::Union{Integer,Symbol,AbstractString}=3)
     _checkcrop(nodes, links, (src_col, dst_col, node_col, x_col, y_col), xexpand, yexpand, collect(bb[1]), collect(bb[2]))
     c = _netcols(nodes, links; src_col, dst_col, node_col, x_col, y_col)
-    return _cropbox(nodes, links, mapbbox(bb; xexpand=xexpand, yexpand=yexpand), c)
+    return _cropbox(nodes, links, _mapbbox(bb; xexpand=xexpand, yexpand=yexpand), c)
 end
 
 # The checks of both methods of `cropnetwork`, before the box is made: the column selectors, the expansions, the
@@ -1390,11 +1390,18 @@ function tracepath(P::AbstractVector{<:AbstractVector{<:Integer}}, i::Integer, j
 end
 
 function tracepath(P::AbstractVector{<:AbstractVector{<:Integer}}, seq::AbstractVector{<:Integer})
+    for k in 1:length(seq)-1                  # every leg is checked, then traced
+        _checkloc(P, seq[k])
+        _checkpath(P[seq[k]], seq[k], seq[k+1])
+    end
+    return _tracepathseq(P, seq)
+end
+
+# the path through a sequence of locations, with no check of its legs (`plotroute!` has checked them)
+function _tracepathseq(P, seq)
     path = Int[]
     isempty(seq) && return path
     for k in 1:length(seq)-1
-        _checkloc(P, seq[k])
-        _checkpath(P[seq[k]], seq[k], seq[k+1])
         leg = _tracepath(P[seq[k]], seq[k], seq[k+1])
         append!(path, @view leg[1:end-1])
     end

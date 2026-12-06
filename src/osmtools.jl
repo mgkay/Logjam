@@ -76,6 +76,8 @@ function _osm_snap(v::Real, up::Bool)
     return n * _OSM_SNAP_DEG
 end
 
+# `_osm_snap_bbox` and `_osm_cache_path` are public for Lecture 4.2's data generator, which reports the tiles
+# and files of its boxes with them (S18).
 """
     _osm_snap_bbox(bb) → snapped_bbox
 
@@ -84,16 +86,35 @@ mins down and maxes up. This ensures nearby queries hit the same cache tile. `bb
 `mapbbox`'s `((xmin, xmax), (ymin, ymax))` or the four numbers `(xmin, xmax, ymin, ymax)`;
 the result is `(xmin, xmax, ymin, ymax)`. An edge that lies on a grid line (to within a
 millionth of a cell) stays on it, so a box on the grid is not widened by a cell, and a box
-of no width or height is one tile. `public`: the data generator of Lecture 4.2 reports the
-tiles of its boxes with it.
+of no width or height is one tile. `public` so that a script can report the tiles of its boxes.
+
+# Assumes
+- The box is four finite numbers, with `xmin ≤ xmax` and `ymin ≤ ymax`. Refused with an error otherwise: a `NaN`
+  box would be returned as it is, and a reversed box would become one tile at `xmin`. A box of no width or height
+  is one tile. Not checked: a stated meaning.
 """
 function _osm_snap_bbox(bbox::Tuple{Real,Real,Real,Real})
+    _osm_checkbox("_osm_snap_bbox", bbox)
+    return _osm_snapbox(bbox)
+end
+_osm_snap_bbox(bb::Tuple{Tuple{Real,Real},Tuple{Real,Real}}) = _osm_snap_bbox((bb[1]..., bb[2]...))
+
+# The box `(xmin, xmax, ymin, ymax)` is four finite numbers, ordered (`fn` is the name the message gives).
+function _osm_checkbox(fn::AbstractString, bbox)
+    all(isfinite, bbox) || error("$fn: the box must be four finite numbers; got $(bbox).")
+    xmin, xmax, ymin, ymax = bbox
+    xmin <= xmax && ymin <= ymax ||
+        error("$fn: the box must have xmin ≤ xmax and ymin ≤ ymax; got $(bbox).")
+    return nothing
+end
+
+# Internal: `_osm_snap_bbox`'s body, with no check of the box (`_osm_tile` and `osm_roads` call it).
+function _osm_snapbox(bbox::Tuple{Real,Real,Real,Real})
     xmin, xmax, ymin, ymax = bbox
     x0, x1, y0, y1 = _osm_snap(xmin, false), _osm_snap(xmax, true), _osm_snap(ymin, false), _osm_snap(ymax, true)
     s = _OSM_SNAP_DEG
     return (x0, x1 > x0 ? x1 : x0 + s, y0, y1 > y0 ? y1 : y0 + s)
 end
-_osm_snap_bbox(bb::Tuple{Tuple{Real,Real},Tuple{Real,Real}}) = _osm_snap_bbox((bb[1]..., bb[2]...))
 
 # the class pre-filter as a part of a file name: the readable list when short, else a checksum of it
 function _osm_hwtag(highways::AbstractVector{<:AbstractString})
@@ -109,7 +130,7 @@ end
 # the name of a tile, from its snapped box; a call with no class filter has the names of v0.2.8, so the
 # pairs saved before are found (CR 29)
 function _osm_tile(bbox::Tuple{Real,Real,Real,Real}, highways)
-    xmin, xmax, ymin, ymax = _osm_snap_bbox(bbox)
+    xmin, xmax, ymin, ymax = _osm_snapbox(bbox)
     r(x) = round(x; digits=2)
     tag = "osm_w$(r(xmin))_e$(r(xmax))_s$(r(ymin))_n$(r(ymax))"
     return highways === nothing ? tag : tag * "_hw-" * _osm_hwtag(highways)
@@ -121,26 +142,41 @@ end
 Compute deterministic cache file paths from a snapped bounding box. `bb` is `mapbbox`'s box or the
 four numbers. Filenames encode the grid-snapped coordinates for human readability:
 `osm_w<xmin>_e<xmax>_s<ymin>_n<ymax>_nodes.csv` and `…_links.csv`. A call with a class filter
-(`highways`) adds `_hw-<classes>` to the name; a call without one has the names of v0.2.8, so a pair
-saved before is still found. A pair that `osm_roads` downloads has a provenance file beside it,
-`osm_…_provenance.csv`. `public`: the data generator of Lecture 4.2 reports the files of its boxes with it.
+(`highways`) adds `_hw-<classes>` to the name; a call without one has the names it had before class filters
+existed, so a pair saved before is still found. A pair that `osm_roads` downloads has a provenance file beside it,
+`osm_…_provenance.csv`. `public` so that a script can report the files of its boxes.
+
+# Assumes
+- The box is four finite numbers, with `xmin ≤ xmax` and `ymin ≤ ymax`. Refused with an error otherwise.
+- `highways`, when given, names at least one class and each class is one of `osm_roads`' table. Refused with an
+  `ArgumentError` otherwise: an unknown class would name a file no download can make. The list may be in any order and
+  repeat a class; the name is built from it as given, so an unsorted list names a file `osm_roads` never uses.
+  Not checked: a stated meaning.
 """
 function _osm_cache_path(bbox::Tuple{Real,Real,Real,Real}, cache_dir::AbstractString; highways = nothing)
-    tag = _osm_tile(bbox, highways)
-    return joinpath(cache_dir, tag * "_nodes.csv"), joinpath(cache_dir, tag * "_links.csv")
+    _osm_checkbox("_osm_cache_path", bbox)
+    _osm_highways(highways, "_osm_cache_path")
+    return _osm_cachepath(bbox, cache_dir; highways)
 end
 _osm_cache_path(bb::Tuple{Tuple{Real,Real},Tuple{Real,Real}}, cache_dir::AbstractString; highways = nothing) =
     _osm_cache_path((bb[1]..., bb[2]...), cache_dir; highways)
+
+# Internal: `_osm_cache_path`'s body, with no check (`osm_roads` calls it).
+function _osm_cachepath(bbox::Tuple{Real,Real,Real,Real}, cache_dir::AbstractString; highways = nothing)
+    tag = _osm_tile(bbox, highways)
+    return joinpath(cache_dir, tag * "_nodes.csv"), joinpath(cache_dir, tag * "_links.csv")
+end
 _osm_provenance_path(bbox::Tuple{Real,Real,Real,Real}, cache_dir::AbstractString; highways = nothing) =
     joinpath(cache_dir, _osm_tile(bbox, highways) * "_provenance.csv")
 
-# the highway classes a filter names: sorted, each once, each one the class table knows
-function _osm_highways(highways)
+# the highway classes a filter names: sorted, each once, each one the class table knows (`fn` is the name the
+# message gives)
+function _osm_highways(highways, fn::AbstractString = "osm_roads")
     highways === nothing && return nothing
     hw = sort(unique(String.(highways)))
-    isempty(hw) && throw(ArgumentError("osm_roads: `highways` names no class; use `nothing` for every class."))
+    isempty(hw) && throw(ArgumentError("$fn: `highways` names no class; use `nothing` for every class."))
     bad = [h for h in hw if !haskey(OSM_FCLASS, h)]
-    isempty(bad) || throw(ArgumentError("osm_roads: unknown highway class $(join(bad, ", ")); " *
+    isempty(bad) || throw(ArgumentError("$fn: unknown highway class $(join(bad, ", ")); " *
                                         "the classes are $(join(sort(collect(keys(OSM_FCLASS))), ", "))."))
     return hw
 end
@@ -169,13 +205,18 @@ server. Reading a saved pair needs nothing but Logjam; a download needs
   `["motorway", "trunk"]`, download only roads of those classes; the saved pair's name then carries
   them. `nothing` downloads every drivable class.
 
+# Assumes
+- The box is ordered, with `xmin ≤ xmax` and `ymin ≤ ymax`, and every edge is finite, longitude within -180 to 180 and
+  latitude within -90 to 90. Refused with an `ArgumentError` otherwise: an `Inf` edge would pass the order test.
+- `highways`, when given, names at least one class of the table below. Refused with an `ArgumentError` otherwise.
+
 # Returns
 - `dfN::DataFrame`: Nodes with columns IDX (Int), LON (Float64), LAT (Float64), SOURCE (String).
 - `dfL::DataFrame`: Links with columns SRC (Int), DST (Int), DIST (Float64, miles), SPEED (Int, mph),
   FCLASS (Int), DIR (Int), NAME (Union{Missing,String}), SOURCE (String). A download adds MAXSPEED
   (Union{Missing,Int}, the posted speed in mph, `missing` where none is posted), ACCESS (Union{Missing,String},
   the access tag that decides for a car) and CONDITIONAL (Union{Missing,String}, its conditional rule); a
-  pair saved before v0.3.0 has no such columns and reads back without them. The types are the same from a
+  pair saved by an older Logjam has no such columns and reads back without them. The types are the same from a
   download as from a saved pair. `NAME` is `missing` where OpenStreetMap has no name.
 
 # Speed and class
@@ -207,9 +248,8 @@ links, so every node reaches every other.
 - Coordinates are (LON, LAT), as everywhere in Logjam.
 
 # Example
-Lecture 4.2, Code block 2: the box around two buildings and the streets in it, read from a saved
-pair (here a tiny one written first; the lecture's is the copy of Raleigh's streets in its `data`
-folder).
+The box around two buildings and the streets in it, read from a saved
+pair (here a tiny one written first).
 
 ```jldoctest
 julia> using DataFrames, CSV
@@ -229,6 +269,10 @@ julia> dfN, dfL = osm_roads(bb; cache_dir = dir, crop = true);
 julia> (nrow(dfN), nrow(dfL), eltype(dfL.NAME))
 (2, 1, Union{Missing, String})
 ```
+
+# Extended help
+A pair saved before v0.3.0 has none of the last three columns of the links (`MAXSPEED`, `ACCESS` and
+`CONDITIONAL`) and reads back exactly as it did.
 """
 function osm_roads(bb::Tuple{Tuple{Real,Real},Tuple{Real,Real}};
                    cache_dir::Union{Nothing,AbstractString} = nothing, crop::Bool = false,
@@ -237,12 +281,16 @@ function osm_roads(bb::Tuple{Tuple{Real,Real},Tuple{Real,Real}};
     (xmin, xmax), (ymin, ymax) = bb
     xmin <= xmax && ymin <= ymax ||
         throw(ArgumentError("osm_roads: the box must be ((xmin, xmax), (ymin, ymax)) with xmin <= xmax and ymin <= ymax."))
+    for (v, lim) in ((xmin, 180), (xmax, 180), (ymin, 90), (ymax, 90))
+        abs(v) <= lim || throw(ArgumentError("osm_roads: the box must be finite and within longitude -180 to 180 " *
+                                             "and latitude -90 to 90; got $v."))
+    end
     hw = _osm_highways(highways)
     flat = (Float64(xmin), Float64(xmax), Float64(ymin), Float64(ymax))
     local dfN, dfL
     saved = false
     if cache_dir !== nothing && !force_download
-        np, lp = _osm_cache_path(flat, cache_dir; highways = hw)
+        np, lp = _osm_cachepath(flat, cache_dir; highways = hw)
         if isfile(np) && isfile(lp)
             verbose && @info "Loading cached OSM data: $np"
             dfN = _osm_read_table(np, _OSM_NODE_TYPES)
@@ -251,7 +299,7 @@ function osm_roads(bb::Tuple{Tuple{Real,Real},Tuple{Real,Real}};
         end
     end
     if !saved
-        tile = _osm_snap_bbox(flat)
+        tile = _osm_snapbox(flat)
         area = _osm_area_mi2(tile)
         area > _OSM_AREA_WARN_MI2 &&
             @warn "Large bounding box (~$(round(Int, area)) sq mi, over $(_OSM_AREA_WARN_MI2)). " *
@@ -259,7 +307,7 @@ function osm_roads(bb::Tuple{Tuple{Real,Real},Tuple{Real,Real}};
         dfN, dfL, prov = _osm_download(tile; highways = hw, verbose = verbose)
         if cache_dir !== nothing
             mkpath(cache_dir)
-            np, lp = _osm_cache_path(flat, cache_dir; highways = hw)
+            np, lp = _osm_cachepath(flat, cache_dir; highways = hw)
             CSV.write(np, dfN)
             CSV.write(lp, dfL)
             pp = _osm_provenance_path(flat, cache_dir; highways = hw)
@@ -268,7 +316,9 @@ function osm_roads(bb::Tuple{Tuple{Real,Real},Tuple{Real,Real}};
             verbose && @info "  Cached: $np, $lp, $pp"
         end
     end
-    return crop ? cropnetwork(dfN, dfL, bb) : (dfN, dfL)
+    crop || return dfN, dfL
+    # the crop of `cropnetwork(dfN, dfL, bb)`, whose checks the box and the tables of this call have met
+    return _cropbox(dfN, dfL, _mapbbox(bb; xexpand = 0.0, yexpand = 0.0), _netcols(dfN, dfL))
 end
 
 # The Overpass download of one tile, `_osm_download(tile; highways, verbose) -> (dfN, dfL, provenance)`: declared here,
@@ -352,6 +402,22 @@ function _join_check(N, L, what)
     return nothing
 end
 
+# The LON and LAT of a network as Float64 vectors; each must be a number (`arg` names the table in the message).
+function _join_floats(T::AbstractDataFrame, arg::AbstractString)
+    all(v -> v isa Real, T.LON) && all(v -> v isa Real, T.LAT) ||
+        throw(ArgumentError("joinroads: `$arg` must have numeric LON and LAT columns."))
+    return Float64.(T.LON), Float64.(T.LAT)
+end
+
+# Refuses a node ID that two rows share (called only where the ID map found fewer IDs than rows).
+function _join_dupid(ids, arg::AbstractString)
+    seen = Set{eltype(ids)}()
+    for id in ids
+        id in seen && throw(ArgumentError("joinroads: node IDs of `$arg` must be unique; got $id twice."))
+        push!(seen, id)
+    end
+end
+
 """
     joinroads(N, L, Nosm, Losm, bb; radius = $(_JOIN_RADIUS), verbose = false) -> (dfN, dfL)
 
@@ -386,6 +452,15 @@ the five is changed.
   an adjacent class is looked for.
 - `verbose = false`: with `true`, report the national links and nodes dropped, the connectors made and how many of
   them went to a road of a class that is not adjacent.
+
+# Assumes
+- Each network has its columns (`IDX`, `LON` and `LAT` for the nodes, `osm_roads`' first eight for the links), a `DIR`
+  of -1, 0 or 1, and no missing `SRC` or `DST`. Refused with an `ArgumentError` otherwise.
+- `radius` is a non-negative number. Refused with an `ArgumentError` otherwise, `NaN` included. `radius = Inf` puts
+  every node within reach. Not checked: a stated meaning.
+- `Nosm` has nodes, and at least one lies in `bb`; `bb` is a valid box. Refused with an `ArgumentError` otherwise.
+- The node IDs of `N` are unique, and those of `Nosm` too, and each has numeric `LON` and `LAT` columns. Refused with an
+  `ArgumentError` otherwise: with a repeated ID the last row with it would win.
 
 # Classes
 Both networks' `FCLASS` is the FHWA functional class: FAF5's, which `usrdlink` keeps (1 Interstate, 2 other freeway or
@@ -443,8 +518,8 @@ function joinroads(N::AbstractDataFrame, L::AbstractDataFrame, Nosm::AbstractDat
     _join_check(N, L, "national"); _join_check(Nosm, Losm, "OpenStreetMap")
     radius >= 0 || throw(ArgumentError("radius is in miles and cannot be negative; got $radius"))
     nrow(Nosm) > 0 || throw(ArgumentError("the OpenStreetMap network has no nodes"))
-    nx, ny = Float64.(N.LON), Float64.(N.LAT)
-    ox, oy = Float64.(Nosm.LON), Float64.(Nosm.LAT)
+    nx, ny = _join_floats(N, "N")
+    ox, oy = _join_floats(Nosm, "Nosm")
     bx = _join_box(bb)
     inbox(x, y) = bx[1] <= x <= bx[2] && bx[3] <= y <= bx[4]
 
@@ -453,6 +528,7 @@ function joinroads(N::AbstractDataFrame, L::AbstractDataFrame, Nosm::AbstractDat
     okeep = [inbox(ox[i], oy[i]) for i in eachindex(ox)]
     any(okeep) || throw(ArgumentError("no OpenStreetMap node lies in the box $bx"))
     orow = Dict(x => i for (i, x) in enumerate(Nosm.IDX))
+    length(orow) == nrow(Nosm) || _join_dupid(Nosm.IDX, "Nosm")
     oa = [get(orow, x, 0) for x in Losm.SRC]; ob = [get(orow, x, 0) for x in Losm.DST]
     olink = [a > 0 && b > 0 && okeep[a] && okeep[b] for (a, b) in zip(oa, ob)]
     outs = [Int[] for _ in ox]; ins = [Int[] for _ in ox]
@@ -464,6 +540,7 @@ function joinroads(N::AbstractDataFrame, L::AbstractDataFrame, Nosm::AbstractDat
     # the national nodes inside, the links dropped, and each dropped link's ends outside: the node, the point where the
     # link meets the edge, and the ways it can be traveled from there (into the box, out of it)
     nrowof = Dict(x => i for (i, x) in enumerate(N.IDX))
+    length(nrowof) == nrow(N) || _join_dupid(N.IDX, "N")
     nin = [inbox(nx[i], ny[i]) for i in eachindex(nx)]
     drop = falses(nrow(L))
     ends = Tuple{Int,Int,Tuple{Float64,Float64},Bool,Bool}[]          # (link, node, edge point, into, out of)

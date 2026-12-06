@@ -50,7 +50,8 @@ const _DOC_ALLOW = Dict{String,String}(
     "JSON3" => "the JSON3 package's name (matches the tracking-ID shape in backticks)",
 )
 
-# Argument names that match the tracking-ID shape, allowed only in their own function's docstring: the tracking IDs
+# Argument names, example variables and output labels that match the tracking-ID shape, allowed only in their own
+# function's docstring: the tracking IDs
 # include the same shape (v0.3.1's X2 and X3), so a name-wide entry would let such an ID through anywhere.
 # name => (token => reason). Added from component 3 on.
 const _DOC_ALLOW_ARG = Dict{String,Dict{String,String}}(
@@ -59,6 +60,15 @@ const _DOC_ALLOW_ARG = Dict{String,Dict{String,String}}(
                     "X2" => "dists' second point-set argument; added at component 5a"),
     "pairwisesavings" => Dict("TC1" => "the keyword for each shipment's independent cost; added at component 4"),
     "savings" => Dict("TC1" => "the keyword for each shipment's independent cost; added at component 4"),
+    "aligntext" => Dict("L2" => "aligntext's example label, a point's name in the example output; added at component 5b"),
+    "ldlabel" => Dict("L1" => "ldlabel's output label for a leg, as in its examples; added at component 5b",
+                      "L2" => "ldlabel's output label for a leg, as in its examples; added at component 5b",
+                      "L3" => "ldlabel's output label for a leg, as in its examples; added at component 5b",
+                      "U1" => "ldlabel's output label for a leg, as in its examples; added at component 5b",
+                      "U2" => "ldlabel's output label for a leg, as in its examples; added at component 5b",
+                      "U3" => "ldlabel's output label for a leg, as in its examples; added at component 5b"),
+    "plotroute!" => Dict("L1" => "plotroute!'s example label for a leg; added at component 5b"),
+    "plotshmt!" => Dict("X5" => "plotshmt!'s example variable, the route's name in its example; added at component 5b"),
 )
 
 _docstrip(s) = strip(s, ['(', ')', '`', ',', ';', ' '])
@@ -108,36 +118,6 @@ function logjam_docstrings()
     return rows
 end
 
-# Each component removes its own entries as it cleans its docstrings, and the list is deleted, empty, at the end of
-# component 5b. A pending docstring is tested with @test_broken, so one that comes out clean fails as an unexpected
-# pass and the list cannot go stale. Entries: (name, signature as printed here, source file).
-const PENDING = Tuple{String,String,String}[
-    ("Logjam", "(all methods)", "src/Logjam.jl"),
-    ("dcf", "(all methods)", "src/Logjam.jl"),
-    ("usplace", "Tuple{}", "src/datatools.jl"),
-    ("usstate", "Tuple{}", "src/datatools.jl"),
-    ("uszcta3", "Tuple{}", "src/datatools.jl"),
-    ("uszcta5", "Tuple{}", "src/datatools.jl"),
-    ("prt", "Tuple{AbstractMatrix}", "src/displaytools.jl"),
-    ("snapvals", "Tuple{Any}", "src/displaytools.jl"),
-    ("thousands", "Tuple{Real}", "src/displaytools.jl"),
-    ("usrdlink", "Tuple{}", "src/faf5net.jl"),
-    ("usrdnode", "Tuple{}", "src/faf5net.jl"),
-    ("aligntext", "Tuple{Any, Any, Any, AbstractVector}", "src/maptools.jl"),
-    ("ldlabel", "Tuple{Integer, Any}", "src/maptools.jl"),
-    ("makemap", "(all methods)", "src/maptools.jl"),
-    ("makemap", "Tuple{Any, Union{Nothing, Tuple{T, T} where T<:Real, AbstractVector{<:Real}}, Union{Nothing, Tuple{T, T} where T<:Real, AbstractVector{<:Real}}}", "src/maptools.jl"),
-    ("makemap", "Tuple{Tuple{Tuple{Real, Real}, Tuple{Real, Real}}}", "src/maptools.jl"),
-    ("mapbbox", "Tuple{AbstractString}", "src/maptools.jl"),
-    ("mapbbox", "Tuple{Symbol}", "src/maptools.jl"),
-    ("mapbbox", "Tuple{Tuple{Tuple{Real, Real}, Tuple{Real, Real}}}", "src/maptools.jl"),
-    ("plotroute!", "(all methods)", "src/maptools.jl"),
-    ("plotshmt!", "(all methods)", "src/maptools.jl"),
-    ("usstates", "Tuple{}", "src/maptools.jl"),
-    ("_osm_cache_path", "Tuple{NTuple{4, Real}, AbstractString}", "src/osmtools.jl"),
-    ("_osm_snap_bbox", "Tuple{NTuple{4, Real}}", "src/osmtools.jl"),
-    ("osm_roads", "Tuple{Tuple{Tuple{Real, Real}, Tuple{Real, Real}}}", "src/osmtools.jl"),
-]
 
 @testset "docstrings: the controls" begin
     # one per barred kind, before `# Extended help`
@@ -215,9 +195,6 @@ end
 @testset "docstrings: every exported and public name" begin
     docs = logjam_docstrings()
     @test length(docs) >= 118
-    pending = Set(PENDING)
-    found = Set((d.name, d.sig, d.file) for d in docs)
-    @test pending ⊆ found
     report = get(ENV, "LOGJAM_DOCSTRING_REPORT", "")
     io = isempty(report) ? nothing : open(report, "w")
     io === nothing || println(io, join(["name", "signature", "file", "section", "kind", "matched"], '\t'))
@@ -228,15 +205,10 @@ end
                 println(io, join([d.name, d.sig, d.file, f.section, f.kind, replace(f.text, '\t' => ' ', '\n' => ' ')], '\t'))
             end
         end
-        if (d.name, d.sig, d.file) in pending
-            isempty(fs) && println(stderr, "docstring is clean but listed in PENDING: ", d.name, " ", d.sig, " [", d.file, "]")
-            @test_broken isempty(fs)
-        else
-            isempty(fs) || for f in fs
-                println(stderr, "docstring finding: ", d.name, " ", d.sig, " [", d.file, "] ", f.section, " ", f.kind, ": ", f.text)
-            end
-            @test isempty(fs)
+        isempty(fs) || for f in fs
+            println(stderr, "docstring finding: ", d.name, " ", d.sig, " [", d.file, "] ", f.section, " ", f.kind, ": ", f.text)
         end
+        @test isempty(fs)
     end
     io === nothing || close(io)
 end

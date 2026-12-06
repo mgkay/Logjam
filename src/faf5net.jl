@@ -1125,6 +1125,7 @@ end
 
 _usrdany(interstate, fclass, region) = interstate || fclass !== nothing || region !== nothing
 
+# The network is made by `tools/v0_3_1/make_faf5net.jl`.
 """
     usrdlink(; interstate = false, fclass = nothing, region = nothing) -> DataFrame
 
@@ -1132,9 +1133,8 @@ Returns the links of Logjam's U.S. road network, derived from FAF5 (`faf5nodes`,
 publishes them) for long-distance routing and map backgrounds. Each stretch of road between two junctions is one link;
 the two carriageways of a divided road are one two-way link, and a road that is genuinely one-way stays one-way; each
 interchange and each divided-highway intersection is one node, and its ramps are gone; the nodes along each road are
-kept, so it follows the road's course. The network is made by `tools/v0_3_1/make_faf5net.jl` and ships as a lazy
-artifact, downloaded on first use. The file is read once per session and each call returns a copy, so the table may
-be changed freely.
+kept, so it follows the road's course. The network ships as a lazy artifact, downloaded on first use. The file is
+read once per session and each call returns a copy, so the table may be changed freely.
 
 # Keywords
 - `interstate`: `true` keeps only the Interstate links (`INTERSTATE`).
@@ -1144,6 +1144,11 @@ be changed freely.
 
 A link is kept when it meets every keyword given. `usrdnode` with the same keywords returns the nodes the kept links
 use, so the two tables are one network.
+
+# Assumes
+- `region` is `:CUS` or `nothing`. Refused with an `ArgumentError` otherwise.
+- `fclass` is an integer or a collection of integers, such as `1:3`. Refused with an `ArgumentError` otherwise. An
+  integer that is no link's class keeps no link. Not checked: a stated meaning.
 
 # Columns
 The first eight are `osm_roads`' columns, in its order, so the two tables can be stacked with `vcat`.
@@ -1159,7 +1164,7 @@ The first eight are `osm_roads`' columns, in its order, so the two tables can be
 - `NAME`: FAF5's road name (`missing` where it has none).
 - `SOURCE`: `"FAF5"`.
 - `SIGN`: the routes the road is signed as, sorted and joined by `;` (`missing` where it has none).
-- `TYPE`: Matlog's road type: `"I"` an Interstate, `"U"` a U.S. route, `"S"` a state route, `"L"` a road with a name
+- `TYPE`: the road type: `"I"` an Interstate, `"U"` a U.S. route, `"S"` a state route, `"L"` a road with a name
   and no route, `missing` otherwise.
 - `INTERSTATE`: `true` for an Interstate, Business routes excepted.
 - `AB_TIME`, `BA_TIME`: free-flow minutes from `SRC` to `DST` and from `DST` to `SRC`, a divided road's from each of
@@ -1198,6 +1203,9 @@ g = links2graph(L; weight = :time)
 
 (101779, 123828)
 ```
+
+# Extended help
+`TYPE` is Matlog's road type.
 """
 function usrdlink(; interstate::Bool = false, fclass = nothing, region = nothing)
     L = _usrdlinks()
@@ -1216,6 +1224,11 @@ network. The file is read once per session and each call returns a copy, so the 
 As `usrdlink`: `interstate = true` the Interstates, `fclass` one functional class or a collection of them, `region =
 :CUS` the continental U.S. (`CUS_LIMITS`).
 
+# Assumes
+- `region` is `:CUS` or `nothing`. Refused with an `ArgumentError` otherwise.
+- `fclass` is an integer or a collection of integers, such as `1:3`. Refused with an `ArgumentError` otherwise. An
+  integer that is no link's class keeps no node. Not checked: a stated meaning.
+
 # Columns
 - `IDX`: integer node identifier, FAF5's own node number (as in `faf5nodes`), so the numbers are not consecutive.
 - `LON`: longitude of the node (FAF5's).
@@ -1223,7 +1236,7 @@ As `usrdlink`: `interstate = true` the Interstates, `fclass` one functional clas
 - `SOURCE`: `"FAF5"`.
 
 # Example
-Lecture 4.1's Interstate network of the lower 48, then thinned (`thin` numbers the nodes it keeps from 1, ready for
+The Interstate network of the lower 48, then thinned (`thin` numbers the nodes it keeps from 1, ready for
 `links2graph`): its nodes, and the nodes and links left:
 
 ```jldoctest

@@ -512,3 +512,26 @@ end
     @test Logjam.prt(view(df, 1:1, :); str = true) == Logjam.prt(df[1:1, :]; str = true)
     @test Logjam.prt(first(df, 1); fracdig = (rmse = 5,), str = true) isa String
 end
+
+# ==== C5b T2: every new refusal of the map, display, geometry and OpenStreetMap names, by its whole message, and the
+# nearest accepted input compared with the value v0.3.2 returned for it (measured on the v0.3.2 worktree) ====
+@testset "C5b T2: the new refusals and their boundaries (test_displaytools.jl)" begin
+    # prt-rows
+    @test_throws ArgumentError("prt: `rows` must have one label for each of the 3 rows; got 2.") prt([1 2; 3 4; 5 6]; rows = ["a", "b"], str = true)
+    @test isequal(prt([1 2; 3 4; 5 6]; rows = ["a", "b", "c"], str = true), "   1  2\na  1  2\nb  3  4\nc  5  6\n")
+    # prt-cols
+    @test_throws ArgumentError("prt: `cols` must have one label for each of the 2 columns; got 1.") prt([1 2; 3 4]; cols = ["a"], str = true)
+    @test isequal(prt([1 2; 3 4]; cols = ["a", "b"], str = true), "   a  b\n1  1  2\n2  3  4\n")
+    # prt-vec
+    @test_throws ArgumentError("prt: `rows` must have one label for each of the 3 rows; got 2.") prt([1, 2, 3]; rows = ["a", "b"], str = true)
+    @test isequal(prt([1, 2, 3]; rows = ["a", "b", "c"], str = true), "    \na  1\nb  2\nc  3\n")
+    # prt-df
+    @test_throws ArgumentError("prt: `rows` must have one label for each of the 2 rows; got 1.") prt(DataFrame(a = [1, 2], b = [3, 4]); rows = ["x"], str = true)
+    @test isequal(prt(DataFrame(a = [1, 2], b = [3, 4]); rows = ["x", "y"], str = true), "   a  b\nx  1  3\ny  2  4\n")
+    # snap-neg
+    @test_throws ErrorException("snapvals: `atol` must be a non-negative number; got -1.0e-8.") snapvals([2.9999999997, 0.5]; atol = -1e-8)
+    @test isequal(snapvals([2.9999999997, 0.5]; atol = 0.0), [3.0, 0.5])
+    # snap-nan
+    @test_throws ErrorException("snapvals: `atol` must be a non-negative number; got NaN.") snapvals([2.9999999997, 0.5]; atol = NaN)
+    @test isequal(snapvals([2.9999999997, 0.5]; atol = Inf), [3.0, 0.0])
+end
