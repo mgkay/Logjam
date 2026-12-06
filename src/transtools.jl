@@ -2,6 +2,7 @@
 # Transportation Economics
 # =============================================================================
 
+# shtr's example truck is Lecture 3.3's carrier, priced over 532 mi.
 """
     Logjam.shtr
 
@@ -603,7 +604,8 @@ end
 _tlrate(r, ppi) = r === nothing ? 2.00 * ppi / 102.7 : r
 
 # the examples of the truckload form below: the first is Lecture 5.2, Example 9 (a route's charge at the base
-# index); the second is Lecture 3.3's truck from Raleigh to Gainesville
+# index); the second is Lecture 3.3's truck from Raleigh to Gainesville, the charge of a full truckload that
+# Lecture 4.3 calls `cTL` (the shipment form at q = qmax)
 """
     charge_tl(d::Real, tr) -> Float64
 
@@ -1196,7 +1198,8 @@ function aggshmt(df::DataFrame)
 end
 
 # the examples of `minTLC` below: the first two are Lecture 3.3, Example 1 (Code block 12), 20 ton/yr of a
-# $25,000/ton product (and, at $85,000/ton, Example 1(k))
+# $25,000/ton product (and, at $85,000/ton, Example 1(k)); the LTL bounds' units (the density converted to tons)
+# follow the lectures' convention
 """
     minTLC(sh; tr = nothing, ppi_ltl = nothing) -> NamedTuple
     minTLC(sh, tr, ppi_ltl) -> NamedTuple

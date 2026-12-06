@@ -14,7 +14,7 @@ _nonneg_finite(x) = x isa Real && isfinite(x) && x >= 0
 
 # Lecture 6.2's @eq-poisson-lt; mu = r_a t_e. Lecture 6.2 defines it (Code block 9) and Lecture 6.3 repeats it (Code
 # block 16); this is that definition. Reproduces `POISSON.DIST(j, μ, TRUE)` of the ISE 453 F25 spreadsheet
-# `Inventory.xlsx`, sheets [BS Pois] and [RP Pois], column B.
+# `Inventory.xlsx`, sheets [BS Pois] and [RP Pois], column B. Its example is Lecture 6.2's Ex. 2.
 """
     Logjam.poissoncdf(j, μ) -> Float64
 
@@ -66,7 +66,8 @@ end
 
 # Lecture 6.2's @eq-bs-pi0. Reproduces column C of [BS Pois] in the ISE 453 F25 spreadsheet `Inventory.xlsx`, one minus
 # column B. Lecture 6.2 defines it in the implementation of its base-stock model for Poisson demand, and Lecture 6.3
-# repeats it in its make-to-stock model; this is that definition, with `poissoncdf` as F(j; mu).
+# repeats it in its make-to-stock model; this is that definition, with `poissoncdf` as F(j; mu). Its example is
+# Lecture 6.2's Ex. 3(a).
 """
     Logjam.pi0(qmax, μ) -> Float64
 
@@ -110,6 +111,7 @@ _pi0(qmax, μ) = qmax == 0 ? 1.0 : 1 - _poissoncdf(qmax - 1, μ)
 # Lecture 6.2's @eq-bs-qbar. Reproduces column D of [BS Pois] in the ISE 453 F25 spreadsheet `Inventory.xlsx`, the
 # running sum of column B, and column D of [RP Pois], the safety stock at an order point of qmax. Lecture 6.2 defines it in
 # the implementation of its base-stock model for Poisson demand, and Lecture 6.3 repeats it in its make-to-stock model.
+# Its example is Lecture 6.2's Ex. 3(a).
 """
     Logjam.qbar(qmax, μ) -> Float64
 
@@ -150,7 +152,8 @@ _qbar(qmax, μ) = sum(_poissoncdf(j, μ) for j in 0:qmax-1; init = 0.0)
 # Lecture 6.2's @eq-rp-pi0. [RP Pois] in the ISE 453 F25 spreadsheet `Inventory.xlsx` tabulates the cycle form
 # 1 - F(qmin; mu) (Lecture 6.2's @eq-rp-cycle), which is the first term of this average and equals it at qo = 1 (its
 # column C). Lecture 6.2 explains why its model averages instead. Lecture 6.2 defines it as `pi0rp` in the
-# implementation of its reorder-point model for Poisson demand; this is that definition, a method of `pi0`.
+# implementation of its reorder-point model for Poisson demand; this is that definition, a method of `pi0`. Its
+# example is Lecture 6.2's Ex. 7.
 """
     Logjam.pi0(qo, qmin, μ) -> Float64
 
@@ -198,7 +201,7 @@ end
 # stock plus half an order, qbar(qmin) + qo/2 (Lecture 6.2's @eq-rp-safety and @eq-rp-qbar-cycle; the safety stock is its
 # column D, `qbar(qmin, mu)`). Lecture 6.2 explains why its model averages over the levels instead. Lecture 6.2 defines it
 # as `qbarrp` in the implementation of its reorder-point model for Poisson demand; this is that definition, a method
-# of `qbar`.
+# of `qbar`. Its example is Lecture 6.2's Ex. 7.
 """
     Logjam.qbar(qo, qmin, μ) -> Float64
 

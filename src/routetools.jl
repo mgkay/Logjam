@@ -331,6 +331,7 @@ end
 
 # Source: Lecture 5.2's Code block 4 (Lecture 5.3's Code block 3), whose `rtesegsum(r, x)` this equals on the
 # lectures' routes, and Matlog's `rtesegsum.m`. The lectures' own definition, written after `using Logjam`, still runs.
+# The example's route and weights are Lecture 5.3 Ex. 3's.
 """
     rtesegsum(rte, x = ones) -> Vector
 
@@ -587,7 +588,8 @@ end
 # =============================================================================
 
 # Source: Lecture 5.3's `rte2ldmx` (Code block 15, Sec. 3's load mixes) and Matlog's `rte2ldmx.m`. It is read from the
-# same scan as `rtesegsum`, the shipments on board over the segment at each peak.
+# same scan as `rtesegsum`, the shipments on board over the segment at each peak. The example's route is Lecture 5.3
+# Ex. 3's.
 """
     rte2ldmx(rte) -> Vector{Vector{Int}}
 
@@ -2088,6 +2090,9 @@ function _subtours(succ::AbstractVector{<:Integer})
     return S
 end
 
+# Source: Lecture 5.1 Sec. 2's implementation rung (`5-rte-1.qmd`), which its Exs. 2, 3 and 4 solve, repeated by
+# Lecture 5.3 (Code block 9) for the optimal tour of its 30 customers; this is that definition, the lecture's body in
+# its order (CR 45).
 """
     Logjam.TSP(c) -> (TC, tour, rounds)
 

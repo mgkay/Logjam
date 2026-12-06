@@ -181,6 +181,7 @@ function _osm_highways(highways, fn::AbstractString = "osm_roads")
     return hw
 end
 
+# The example's box, around two buildings and the streets in it, is Lecture 4.2's Code block 2.
 """
     osm_roads(bb; cache_dir = nothing, crop = false, force_download = false, verbose = false,
               highways = nothing) → (dfN, dfL)

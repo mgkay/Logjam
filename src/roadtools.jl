@@ -1031,6 +1031,7 @@ function cropnetwork(nodes::AbstractDataFrame, links::AbstractDataFrame, x, y;
     return _cropbox(nodes, links, _mapbbox(x, y; xexpand=xexpand, yexpand=yexpand), c)
 end
 
+# The box form's example keeps the streets inside a box as Lecture 4.2's Code block 2 does.
 """
     cropnetwork(nodes::AbstractDataFrame, links::AbstractDataFrame, bb;
                 xexpand=0.0, yexpand=0.0,
@@ -1334,6 +1335,9 @@ function _tracepath(parents::AbstractVector{<:Integer}, origin::Integer, dest::I
     return reverse!(path)
 end
 
+# Lecture 5.1's Code block 37 draws the optimal tour of the 100 NC counties along the roads, tracing each leg and
+# dropping each leg's last node before the next leg's first repeats it; Lecture 5.3's Code block 71 does the same for
+# each route's legs. The example's network has the form of Lecture 4.1's Code block 57.
 """
     tracepath(P, i, j) -> Vector{Int}
     tracepath(P, seq) -> Vector{Int}

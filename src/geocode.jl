@@ -1065,6 +1065,8 @@ function _zip_string(z::Integer)
     return _normalize_zip(z)
 end
 
+# The example's four ZIP codes are Lecture 5.2's Code block 5 (Raleigh, Gainesville, Detroit and Cary), whose
+# centroids give that lecture's distance matrix.
 """
     loc2lonlat(zipcode::Integer; state=nothing, cache=nothing, cache_dir=nothing, force_download=false)
     loc2lonlat(zipcodes::AbstractVector{<:Integer}; state=nothing, cache=nothing, cache_dir=nothing,
