@@ -1,5 +1,256 @@
 # Logjam Release Notes
 
+## v0.3.3
+
+A checking release, on two change requests. **CR 65:** each docstring says what its function and arguments are and
+do, for a user of the function; the development notes the summary paragraphs and `# Arguments` sections carried
+(tracking IDs, version history, Matlog comparisons, references into a course) move to a closing `# Extended help`
+section, which `?name` does not print and `??name` does, to a code comment, or to these notes. **CR 66:** each export
+checks at entry what it can test of the conditions it relies on, and 74 of the 92 exported and public names (95 of
+their 118 docstrings) gain an `# Assumes` section after `# Arguments`: one bullet per condition, each saying how it
+is handled, refused with an error, reported (as `Inf` or a flag, with what it means), or not checked, with the
+reason.
+
+**Migration:** none for a valid call, which returns what v0.3.2 returned, except as listed under Changed. An input no
+reading of the argument admits (a negative distance, weight, size, rate or count, a `NaN`, an index out of range, an
+infinite value where the procedure needs a number), which v0.3.2 answered silently or failed on with an exception no
+one wrote (a `BoundsError`, `InexactError`, `KeyError` or `FieldError`), is now refused at entry, with a message that
+names the function and the argument (``fn: `arg` must be ...``). Each function keeps the exception it already raised,
+`ErrorException` (from `error`) or `ArgumentError`, and `error` where it had no check; existing checks keep their
+messages, and every input v0.3.2 refused is refused with the same type of exception. Kept, because the procedure
+gives them a meaning: a weight or distance below the LTL estimate's floor, a zero distance, an empty `y` in
+`ufldrop`, a distance beyond 3,354 mi in `minTLC`, an infinite metric parameter or time-window bound, an `Inf` in a
+cost or distance matrix (a pair that may not be used; each `# Assumes` says what its function does with one), and
+every infeasible route's `Inf` and flag.
+
+### Changed
+
+- **`scanTW` tests the first stop's window, as it tested every later stop's.** A first stop whose service cannot end
+  by its window's close makes the route infeasible: `TC` is `Inf`, and `rteTC(...; full = true)` flags the route
+  infeasible (-5). v0.3.2 returned a schedule whose first service ended after its window closed. In Lecture 5.3's
+  comparison of 300 seeded draws, 16 draws change (8, 39, 70, 71, 83, 108, 125, 127, 144, 206, 207, 222, 246, 275,
+  280 and 299).
+- **`rteTC` and the other route functions refuse a list that is not a route** (a shipment that does not appear
+  exactly twice). v0.3.2 returned a cost for one, 478.161341093 for four shipments each listed once; the routing pin
+  now calls the route of the same four shipments, `vcat(L, L)`, 1068.20910674 on v0.3.2 and v0.3.3.
+- **`tracepath` refuses parents that form a cycle not through `origin`** (Graphs' BFS parents traced from another
+  origin), where v0.3.2 grew the path until memory ran out; a walk is now at most `length(parents)` steps. It refuses
+  an equal `origin` and `dest` outside `1:length(parents)`, for which v0.3.2 returned `[origin]` (`tracepath([0, 1,
+  2, 3], 7, 7)` was `[7]`); an equal pair inside the range still returns `[origin]`.
+- **`dgca(...; unit = 2)` is refused.** v0.3.2 read a number as the planar metric `p` of `dists` and floored that
+  distance, in coordinate units, by the area's radius in miles.
+- **`dgc`, `dists`, `dgca` and `lonlat2loc` refuse a `NaN` or infinite coordinate.** v0.3.2 returned a `NaN` distance
+  or row (`dgc((NaN, 35.0), (-80.0, 35.0))`), or raised a `DomainError` from `sind` for `Inf`.
+- **An index out of range in `x2ln(i, j, x)`, `tracepath(P, i, j)` and `tracepath(P, seq)` raises an
+  `ArgumentError`,** where v0.3.2 raised a `BoundsError`.
+- **`savings(...; ijs = nothing)` uses the default list,** as omitting `ijs` does; v0.3.2 refused an explicit
+  `nothing`.
+
+### New entry checks, by function (CR 66)
+
+Each line names what is refused; in parentheses, what v0.3.2 did with it, where it answered.
+
+**Transport** (`ErrorException`):
+
+- **`rate_ltl`:** a weight `q` negative, `NaN` or `Inf` (a negative weight was priced as 150 lb); a density `s` not
+  finite and positive; a distance `d` negative or `NaN`; a `ppi` not finite and positive; `q`, `s` and `d` that do
+  not broadcast together (a row against a column still runs). The struct form: a `sh` without `s` or `d`.
+- **`qmax_ltl`:** a density negative, `NaN` or `Inf` (a zero density is kept, a bound of 0).
+- **`mincharge_tl`:** a `ppi` not finite and positive; the struct form, a `tr` without `ppi`.
+- **`mincharge_ltl`:** a distance negative or `NaN` (a negative one returned 0.0); a `ppi` not finite and positive.
+- **`charge_tl`:** a vector in `q`, `s` or `d` (use `charge_tl.(q, s, d)`); a weight below `-1e-4`, `NaN` or `Inf`; a
+  density zero, negative or `NaN`; a distance below `-1e-4` or `NaN`; an `r` that is neither `nothing` nor finite and
+  non-negative; `Kwt` or `Kcu` not above zero, or both infinite; a `ppi` not finite and positive; `r = 0` with `d =
+  Inf` (a `NaN` charge). The struct form: a missing field of `sh` or `tr`. `charge_tl(d, tr)`: a distance negative or
+  `NaN`, a `tr` without `ppi`, `tr.r` or `tr.ppi` out of range, `tr.r = 0` with `d = Inf`.
+- **`charge_ltl`:** a vector in `q`, `s` or `d`; a weight below `-1e-4`, `NaN` or `Inf`; a density zero, negative or
+  `NaN`; a distance below `-1e-4` or `NaN`; a `ppi` not finite and positive. The struct form: a `sh` without `s` or
+  `d`.
+- **`maxpayld`:** a density negative, `NaN` or `Inf`; `Kwt` or `Kcu` not above zero; arguments that do not broadcast
+  together. The row form: a missing `s`, `Kwt` or `Kcu`; the scalar, vector and table forms, a `tr` without `Kwt` or
+  `Kcu` and a table without `s`, the vector or table checked once.
+- **`totlogcost`:** a `q` that is `NaN` or `Inf`; a charge `c` negative or `NaN`; a demand `f` or an `a`, `v` or `h`
+  negative, `NaN` or `Inf`; `c = Inf` with `f = 0` (a `NaN` cost); arguments that do not broadcast together. The row
+  form: a `params` without `f` and `avh` or `a`, `v`, `h`, and an `avh` negative or `NaN`. A negative size `q` still
+  returns `Inf` where a charge and a demand are positive, and 0.0 where nothing is paid.
+- **`aggshmt`:** a table with no row, or no column `f` or `q`; a weight negative, `NaN`, `Inf` or `missing`; weights
+  all zero (the means were `NaN`); a density not finite and positive; an `a`, `v` or `h` not finite and non-negative.
+- **`minTLC`:** a `sh` without `f`, `s`, `d` and `avh` or `a`, `v`, `h`; a distance below `-1e-4` or `NaN`; a demand
+  negative, `NaN` or `Inf`; a density not finite and positive (a zero density returned `(0.0, 0.0, false)`); an `a`,
+  `v`, `h` or `avh` negative, `NaN` or infinite; `f = 0` with `a·v·h = 0` and a carrier; with a carrier, an infinite
+  distance with `f = 0` or `tr.r = 0`. A `tr` without `r`, `Kwt`, `Kcu` or `ppi`, or with `r` not a number; `tr.r` or
+  `tr.ppi` out of range; `tr.Kwt` or `tr.Kcu` not above zero, or both infinite; a `ppi_ltl` not finite and positive.
+  The table form checks the columns, `tr` and `ppi_ltl` once and each row's values before any row is sized, and names
+  the row (`minTLC: row 3: ...`). All run before the zero-distance return.
+
+**Location** (`ErrorException`; `wcentroid(P, w)`, `TSP` and `binpack`, `ArgumentError`):
+
+- **`ufladd`, `ufldrop`, `uflxchg`, `ufl`, `pmedian`:** a `C` that is not a matrix, has no row or no column (a `C`
+  with no column was answered with the cheapest fixed costs), holds a `NaN` or a negative cost. An `Inf` in `C` is
+  kept: that EF may not be served from that site.
+- **`ufladd`:** a `y` entry that is not a whole number (`y = [2.0]` is still site 2); a `y` of more than `p` sites
+  (returned as it stood); a `p` larger than the number of sites that can open, a site with `k = Inf` being one that
+  may not (fewer than `p` sites were returned); a start with no site open in which no single site serves every EF at
+  a finite cost, the scalar `k = Inf` included.
+- **`ufldrop`:** a `y` entry that is not a whole number; a `y` of fewer than `p` sites (returned as it stood); a
+  start that holds a site with `k = Inf`, the default start included (all sites were returned at `Inf`); with `p`, a
+  step at which no open site can be closed at a finite cost.
+- **`uflxchg`:** an empty `y`; a `y` that holds a site with `k = Inf` (`Inf` was returned where a swap is finite).
+- **`ufl`, `pmedian`:** a `verbose` that is not a `Bool` (a `TypeError` at the call, not at the first print).
+  `pmedian`: a `p` that is not an `Int` (`2.0` or `2.5`).
+- **`ala`:** an `X0` with no row; an `X0` or `P` not finite (`(nothing, Inf, nothing)` for `P`); with the default
+  allocation, a weight `NaN`, `Inf` or negative, or weights without a positive sum (a wrong cost, or 1,000
+  relocations and a warning); with a great-circle `dist` read by a default step, a latitude outside -90 to 90;
+  `ala(n, ...)` with `n` below 1 or a `P` with no row. A caller's `alloc` that does not return `(W, TC)` with `W` of
+  size `n` by `m`, and a caller's `locate` that does not return an `n` by `d` matrix, each time it returns.
+- **`randX`:** a `P` with no column, or not finite, a one-point `P` included (a matrix of `NaN` or `Inf`).
+- **`wcentroid`:** weights not finite or not non-negative (an `Inf` weight gave `(NaN, NaN)`, a negative one a point
+  outside the data); `LON`, `LAT` and `w` of different lengths, or in the matrix form a `w` without one entry per row
+  of `P` (`w = [1.0]` gave the sum of the latitudes); a `LON` not finite or a `LAT` infinite; a latitude outside -90
+  to 90 that leaves the cos-weighted sum positive.
+- **`binpack`:** no object; a size that is negative (a -5 object was packed beside a 9); an `Inf` size with `V =
+  Inf`; a `V` not positive and finite (`V = 0` returned no bin); a `tlim` not above zero, `NaN` included (`NaN` ran
+  without a limit); a `gap` negative or `NaN`. `tlim = Inf` and `gap = Inf` stay valid.
+- **`TSP`:** an arc cost off the diagonal that is `NaN`, negative or infinite (a negative cost was solved). A large
+  finite cost forbids an arc. The diagonal is not read.
+
+**Distances** (`ErrorException`):
+
+- **`dgc`:** a coordinate not finite; a latitude beyond 90 in size (6909.3 mi for `dgc((0, 100), (0, 0))`).
+- **`d1`, `d2`:** a coordinate not finite.
+- **`dists`:** a coordinate not finite in either point set, the row and set named; under `:mi`, `:km` or `:rad`, a
+  latitude beyond 90 in size. Under a planar `p` a latitude of 100 is a coordinate and is accepted.
+- **`dgca`:** an area of `Inf` (its whole column was floored at `Inf`); a `unit` that is not a `Symbol`; a coordinate
+  not finite and a latitude out of range, as `dists`.
+
+**Inventory** (`ErrorException`):
+
+- **`Logjam.poissoncdf`:** `j` negative, `NaN` or `Inf` (F(0) for a negative `j`); `μ` negative, `NaN` or `Inf` (a
+  value above 1, or `NaN`). A fractional `j` is kept: the cdf at its floor.
+- **`Logjam.pi0`, `Logjam.qbar`:** `qmax` negative or fractional (`pi0(-1, 2.0)` was 0.865, `pi0(2.5, 2.0)` the value
+  for 2); `μ` negative, `NaN` or `Inf` (`pi0(0, NaN)` was 1.0); in the reorder-point methods, `qo` zero, negative or
+  fractional, `qmin` negative or fractional (the wrong level's probability).
+- **`Logjam.poissarr`:** `n` not a positive finite number; a rate negative or not finite (a negative rate was read as
+  0); all rates zero, and no rates.
+
+**Road networks** (`ErrorException` for `prune_reindex` and `cropnetwork`; `ArgumentError` for the rest):
+
+- **`prune_reindex`:** a repeated node ID (both rows were renumbered to one new ID); a column selector that names no
+  column.
+- **`addconnectors`:** `speed = Inf` (a connector time of 0); `circuity` below 1, `NaN` or `Inf`; a repeated node ID;
+  a link that names a node not in `dfN`; fewer than three nodes not on one line when there is a new point; a new
+  point not finite; a latitude beyond 90 in size, of a node or a new point (a connector of 11,692 mi at latitude
+  100).
+- **`thin`:** a `DIR` outside -1, 0, 1, or `missing` (`DIR = 2` was read as two-way); a link weight `NaN`, negative
+  or `Inf`.
+- **`x2ln(g, x)`:** an `x` shorter than the graph's node count. **`x2ln(i, j, x)`:** an index outside `1:length(x)`.
+- **`links2graph`:** a `src_col`, `dst_col` or `weight` that names no column.
+- **`cropnetwork`:** an infinite coordinate; a latitude beyond 90 in size; an `xexpand` or `yexpand` `NaN`, infinite,
+  or -0.5 or less (an empty crop); a repeated node ID among the nodes inside the box (both rows under one ID); a
+  column selector that names no column.
+- **`shortestpaths`:** an `n` negative, or beyond the graph with a weight matrix; an arc weight negative or `NaN`, in
+  a graph's weights or a sparse, adjoint or dense matrix (`-2.0` was carried into the table; a sparse matrix with a
+  negative entry did not return).
+- **`tracepath(parents, origin, dest)`:** an `origin` or `dest` outside `1:length(parents)`. **`tracepath(P, i, j)`,
+  `tracepath(P, seq)`:** a location outside `1:length(P)`, every leg checked first.
+- **`pathroads`:** a `NaN` weight on a link a step can take (a `NaN` link chosen, a `NaN` in `Miles`); a `name`,
+  `fallback` or `weight` that names no column.
+
+**Routing** (`ArgumentError`):
+
+- **`segcost`:** a `loc[i]` that is not a location of `C`; a `C[a, b]` between different locations that is `NaN` or
+  negative.
+- **`isorigin`, `rte2idx`, `rte2ldmx`, `rte2loc`, `rteTC`, `rtesegsum`:** a shipment that does not appear exactly
+  twice in `rte`. **`rte2ldmx`:** an `rte` that is not integers.
+- **`rte2loc`, `rteTC`:** a shipment that is not a row of `sh`; a `sh` without columns `b` and `e`.
+- **`rtesegsum`:** an `x` with no value for a shipment on the route; an `x[s]` not finite.
+- **`sh2rte`:** an `idx` below 1; a shipment of `R` that is not a row of `sh`; a shipment on more than one route.
+- **`scanTW`:** lengths that differ; no stop; a `t` or `u` not finite and non-negative; an `ℓ` or `h` that is `NaN`;
+  a window that opens at `Inf` and never closes.
+- **`rteTC`:** a `C[a, b]` on a segment read that is `NaN` or negative; a location of `rte` outside `C`; a `tr.Kwt`,
+  `tr.Kcu` or `tr.maxTC` negative; a `sh.q` not finite and non-negative; a `sh.s` not positive and finite; a `tr.b`
+  or `tr.e` of more than one location with `full = true`; a window bound `NaN` or never closing, the shipments' and
+  the truck's; a `NaN` returned by a route-cost handle, where it arises.
+- **`twoopt`:** an `r` or `R` that is not a route or a closed tour; a `C` not square; a tour element outside `C`; a
+  `C` entry off the diagonal `NaN` or negative; a `NaN` from `rTCh`.
+- **`mincostinsert`:** a shipment already on `rte`; a `NaN` from `rteTCh`.
+- **`pairwisesavings`, `savings`:** a `TC1[k]` that is `NaN`; a `NaN` from `rteTCh`. **`savings`:** an `ijs` that
+  holds a number not whole, or pairs a shipment with itself.
+- **`subtours`:** a `succ` that is not a permutation of `1:n`.
+
+**Data and geocoding** (`ArgumentError`):
+
+- **`lonlat2loc`:** a `df` without `NAME`, `ST`, `LON` or `LAT`, or with no rows; a point not finite; a latitude
+  beyond 90 in size (a place "4,422 mi N of Durham"); a place with a coordinate not finite; a `threshold` negative or
+  `NaN` (accepted, never reading "in"); a `df.ST` of strings.
+
+**Maps, display and OpenStreetMap** (`ErrorException` for `aligntext(x, y)`, `snapvals` and `ldlabel`;
+`ArgumentError` for the rest):
+
+- **`mapbbox`, `makemap`:** an `xexpand` or `yexpand` `NaN`, infinite, or -0.5 or less (a `NaN`, degenerate or
+  inverted box, or the whole globe for `Inf`; an expansion in (-0.5, 0) is accepted as before); an infinite
+  coordinate; a latitude beyond 90 in size (`mapbbox([0, 1], [10, 95])` was clamped to 89.99999998509884).
+- **`aligntext(x, y)`, with more than one point:** a `NaN` or infinite coordinate; `x` and `y` of different lengths
+  (the longer was cut); an `idx` outside `1:length(x)`. With one point the call still returns the default placement.
+- **`prt`:** fewer `rows` or `cols` labels than rows or columns. More labels, and no labels, are accepted as before.
+- **`snapvals(x; atol)`:** an `atol` negative or `NaN` (a negative `atol` snapped by `isapprox`'s relative default;
+  `NaN` left the array unsnapped). `atol = 0` and `Inf` are accepted.
+- **`alloclines`:** a `tol` negative or `NaN`, or a `NaN` in `W` (a negative `tol` drew a line for every pair, a
+  `NaN` none, and a `NaN` weight no line for its pair). `tol = Inf` draws no line, as before.
+- **`plotroute!`, `plotshmt!`:** a location of a route, the truck's included, that is not a row of `XY`; a shipment
+  that is not a row of `sh`; with `P`, a location that is not a parent vector or not a node of its leg's vector. All
+  before anything is drawn (a `BoundsError`, or a partial drawing).
+- **`ldlabel`:** a `sh` without columns `b` and `e` (a `FieldError`).
+- **`osm_roads`:** a box that is not four finite numbers, has `xmin > xmax` or `ymin > ymax`, or a longitude beyond
+  180 or latitude beyond 90 in size (the cache was named for a `NaN` or inverted box).
+- **`joinroads`:** a repeated node ID in `N` or `Nosm`; a `LON` or `LAT` that is not numeric (a wrong row lookup).
+
+Unchanged, and pinned in the tests for a later release: `aligntext` on three or more collinear points, and
+`mapbbox(...; yexpand)` whose latitude clamp falls back to the data's extreme. The table loaders (`usplace`,
+`st2fips`, `fips2st`, `usrdlink`, `usrdnode` and the rest) and `thousands` keep their checks and messages.
+
+### Docstrings (CR 65)
+
+- **Every docstring of the 92 names says what its function does, for a user,** in its summary paragraph, `#
+  Arguments` and `# Assumes`, the sections `?name` prints. Matlog and MATLAB lineage and version history are under `#
+  Extended help`; course origins and tracking IDs are code comments, or are dropped where these notes already record
+  them. "Struct-form overload of" stays as the opening words of each struct form.
+- **`test/test_docstrings.jl` holds it,** reading every docstring of every exported and public name, the extensions'
+  included: no tracking ID, change-request number, lecture, homework, code-block or example number, course or plan
+  reference, or assumption letter anywhere; no version tag, `.m` name, Matlog name or deprecation history before `#
+  Extended help`. An argument name, example variable or output label of a tracking ID's shape is allowed in its own
+  function's docstring only: `ala`'s `X0`, `dists`' `X1` and `X2`, `TC1` of `pairwisesavings` and `savings`,
+  `aligntext`'s `L2`, `ldlabel`'s `L1` to `L3` and `U1` to `U3`, `plotroute!`'s `L1` and `plotshmt!`'s `X5`.
+- **Notes moved, and their substance:**
+  - `?Logjam.shtr` no longer cites the cross-regime test; for the functions ported from Matlog, the default for an
+    absent field is Matlog's (under `# Extended help`).
+  - `mincharge_tl(tr)` reads `tr.ppi` only; `tr.r` is not read (unchanged).
+  - `loc2lonlat(df)`: the column keywords before v0.3.1 (`street`, `city`, `state`, `postalcode`, `county`; A6) still
+    work, with the same result, and warn under `--depwarn=yes`; the docstring names them without the version.
+  - The location docstrings carry their Matlog lineage under `# Extended help`. `ala`'s reference keeps *Facility
+    Location* (course notes) and drops the lecture; the textbook's "Ex. 8.8" reads "Example 8.8".
+  - `wcentroid`'s domain is the closed interval -90 to 90, as the code has always accepted (a point at a pole adds to
+    the latitude mean and nothing to the longitude mean); the docstring said the open interval.
+  - `binpack` is "a bin packing model" and `TSP` "the DFJ math-programming formulation"; the two lecture assumption
+    letters in `binpack`'s docstring and in the optimization extension's comments are gone.
+  - `twoopt(π, C)` states that with an `Inf` in an asymmetric `C` the delta method may stop at a costlier tour.
+  - `thin`'s example names its tables `nodes` and `links`; the output is unchanged.
+  - The module docstring marks `dcf` deprecated without a version (removed in v0.4.0, as v0.3.1 recorded).
+
+### Internal
+
+- **One check per call (MakePlan D2).** Each public method checks its own arguments at entry and calls an unchecked
+  internal body (`_ufladd`, `_ala`, `_dists`, `_tracepath`, `_scanTW`, `_mapbbox`, `_snapvals` and the rest), which
+  Logjam's own calls use, so no condition is tested twice in one call; the extensions call the bodies too. A
+  struct-form overload checks that the fields it reads are present, its scalar method their values.
+- **Tests.** Each new check has a test that a violating input is refused with its whole message, and a test at the
+  same boundary that the nearest accepted input returns the value v0.3.2 returned, measured on v0.3.2. Five v0.3.2
+  tests that passed an input now refused are changed to expect the refusal (`mincharge_ltl(-1)`, `dists` with `NaN`
+  and `Inf` rows, whose bit identity moves to `_dists`, the `x2ln` and `tracepath` `BoundsError`s, and the routing
+  pin above), and `totlogcost(-1.0, ...) == Inf` is kept.
+- **`docs/src/index.md`:** the manual's text no longer names lectures, code blocks or example numbers; its examples
+  keep their data.
+
 ## v0.3.2
 
 An internal release: the Julia scripts that make the census tables from the U.S. Census Bureau's files, so that a new

@@ -64,7 +64,7 @@ gc = loc2lonlat(stops)  # Geocodes via Nominatim with city/state fallback
 
 ### Optimization Extension
 
-`Logjam.TSP` (Lecture 5.1's TSP formulation) and `Logjam.binpack` (Lecture 2.7's bin packing model) solve their models with HiGHS through JuMP, and `snapvals` reads a solved model's variables, when JuMP and HiGHS are both loaded. Called without them, `TSP` and `binpack` are each a `MethodError` that says what to load. `Logjam.subtours`, which `TSP` calls, needs neither.
+`Logjam.TSP` (the DFJ formulation of the traveling salesman problem) and `Logjam.binpack` (a bin packing model) solve their models with HiGHS through JuMP, and `snapvals` reads a solved model's variables, when JuMP and HiGHS are both loaded. Called without them, `TSP` and `binpack` are each a `MethodError` that says what to load. `Logjam.subtours`, which `TSP` calls, needs neither.
 
 ```julia
 using JuMP, HiGHS                 # Triggers LogjamJuMPExt extension
@@ -116,7 +116,7 @@ randX
 
 ### Bin Packing
 
-Lecture 2.7's bin packing model, solved by HiGHS: it needs the optimization extension (`using JuMP, HiGHS`), so the manual shows its example without running it.
+A bin packing model, solved by HiGHS: it needs the optimization extension (`using JuMP, HiGHS`), so the manual shows its example without running it.
 
 ```@docs
 binpack
@@ -124,7 +124,7 @@ binpack
 
 ## Transportation Functions
 
-Rate estimation and cost analysis for LTL and TL freight transportation. Lecture 3.3's Example 1 sizes a
+Rate estimation and cost analysis for LTL and TL freight transportation. The example sizes a
 shipment of 20 tons a year of a \$25,000-a-ton, 40-lb, 9-ft³ product moved 532 miles at the January 2018
 PPIs (TL 131.0, LTL 177.4); `minTLC` finds the size that minimizes the total logistics cost and the mode
 that goes with it:
@@ -178,8 +178,9 @@ using Logjam
 round(dgc((-78.6382, 35.7796), (-80.8431, 35.2271)); digits = 1)
 ```
 
-`dgca` adjusts a distance to a demand point that stands for a region of known area, by Lecture 2.5's floor
-(`method = :max`, the default) or its empirical average distance (`method = :empirical`).
+`dgca` adjusts a distance to a demand point that stands for a region of known area, by a floor, the mean
+distance to the points of a disk of that area (`method = :max`, the default), or by the empirical average distance
+to them (`method = :empirical`).
 
 ```@docs
 dgc
@@ -250,7 +251,7 @@ twoopt
 
 ### The TSP as a MILP
 
-Lecture 5.1's formulation of the traveling salesman problem, solved one round of subtour constraints at a time. `TSP` needs the optimization extension (`using JuMP, HiGHS`), so the manual shows its example without running it; `subtours` needs nothing.
+The DFJ formulation of the traveling salesman problem, solved one round of subtour constraints at a time. `TSP` needs the optimization extension (`using JuMP, HiGHS`), so the manual shows its example without running it; `subtours` needs nothing.
 
 ```@docs
 TSP
@@ -259,9 +260,9 @@ subtours
 
 ## Inventory Functions
 
-The Poisson measures of Lecture 6.2's base-stock and reorder-point models and Lecture 6.3's arrival process, each
-the lecture's own definition. They are public but not exported, so they are called as `Logjam.pi0` and so on, and
-a lecture's own definition of the name does not collide with them.
+The Poisson measures of the base-stock and reorder-point models and of a Poisson arrival process. They are public
+but not exported, so they are called as `Logjam.pi0` and so on, and a caller's own definition of the name does not
+collide with them.
 
 ```@docs
 poissoncdf
@@ -272,7 +273,7 @@ poissarr
 
 ## Data Functions
 
-Functions for working with U.S. geographical and statistical data. Lecture 5.2's Code block 5 gives each
+Functions for working with U.S. geographical and statistical data. A routing example gives each
 shipment's origin and destination by zip code, and the zip codes' centroids give the distance matrix the
 routing procedures look into; `loc2lonlat` finds them (here by integer, as a column read from a file gives
 them) and `lonlat` hands the result to the distance functions as the matrix of coordinates they take:
@@ -347,7 +348,7 @@ CUS_LIMITS
 ### Map Creation
 
 `mapbbox` gives the box a map is drawn in, offline and without the map extension: around a set of points, of a
-county (Lecture 4.2's construction from the Census block groups), of a city, town or other Census place (the extent
+county (built from its Census block groups), of a city, town or other Census place (the extent
 of its 2020 polygon), or of a state (the extent of its counties' boxes). Raleigh's, and North Carolina's:
 
 ```@example boxes
@@ -381,7 +382,7 @@ labels along the curves. `ldlabel` needs no extension:
 
 ```@example ldlabel
 using Logjam, DataFrames
-sh = DataFrame(b = [1, 3, 5], e = [2, 4, 6])     # Lecture 5.2's three shipments of Ex. 2
+sh = DataFrame(b = [1, 3, 5], e = [2, 4, 6])     # three shipments
 ldlabel(sh)
 ```
 
