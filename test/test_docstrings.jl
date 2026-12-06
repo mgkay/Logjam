@@ -48,20 +48,30 @@ const _DOC_ALLOW = Dict{String,String}(
     "ZCTA3" => "Census ZIP Code Tabulation Area, first three digits: the data product's name",
     "FAF5_IDX" => "the FAF5 node map's key column, named for the data product (matches the pin-name shape)",
     "JSON3" => "the JSON3 package's name (matches the tracking-ID shape in backticks)",
-    "X0" => "ala's starting-locations argument (matches the tracking-ID shape); added at component 3",
-    "TC1" => "pairwisesavings' and savings' keyword, the independent cost of each shipment (matches the tracking-ID shape in backticks); added at component 4",
+)
+
+# Argument names that match the tracking-ID shape, allowed only in their own function's docstring: the tracking IDs
+# include the same shape (v0.3.1's X2 and X3), so a name-wide entry would let such an ID through anywhere.
+# name => (token => reason). Added from component 3 on.
+const _DOC_ALLOW_ARG = Dict{String,Dict{String,String}}(
+    "ala" => Dict("X0" => "ala's starting-locations argument; added at component 3"),
+    "pairwisesavings" => Dict("TC1" => "the keyword for each shipment's independent cost; added at component 4"),
+    "savings" => Dict("TC1" => "the keyword for each shipment's independent cost; added at component 4"),
 )
 
 _docstrip(s) = strip(s, ['(', ')', '`', ',', ';', ' '])
 
-# The findings of one docstring's text, as (section, kind, text); section is :before or :extended.
-function docfindings(text::AbstractString)
+# The findings of one docstring's text, as (section, kind, text); section is :before or :extended. `name` is the
+# documented function's, for its own argument names (`_DOC_ALLOW_ARG`).
+function docfindings(text::AbstractString, name::AbstractString = "")
     m = match(r"^#+[ \t]*Extended help[ \t]*$"m, text)
     before = m === nothing ? text : text[1:prevind(text, m.offset)]
     extended = m === nothing ? "" : text[m.offset:end]
+    args = get(_DOC_ALLOW_ARG, name, Dict{String,String}())
     out = NamedTuple{(:section, :kind, :text),Tuple{Symbol,Symbol,String}}[]
     scan(str, pats, section) = for (kind, pat) in pats, mt in eachmatch(pat, str)
-        haskey(_DOC_ALLOW, _docstrip(mt.match)) && continue
+        t = _docstrip(mt.match)
+        (haskey(_DOC_ALLOW, t) || haskey(args, t)) && continue
         push!(out, (section = section, kind = kind, text = String(mt.match)))
     end
     scan(before, vcat(_DOC_EVERYWHERE, _DOC_BEFORE_ONLY), :before)
@@ -221,6 +231,9 @@ const PENDING = Tuple{String,String,String}[
     @test isempty(docfindings(clean))
     # a word that contains a pattern does not match
     @test isempty(docfindings("Uses the revised ruling model, the CRC check and the TCP9 parser's results."))
+    # an argument name is allowed in its own function's docstring only
+    @test isempty(docfindings("Starts from the locations `X0` (X0, one row per NF).", "ala"))
+    @test any(f -> f.kind == :tracking_id, docfindings("Starts from the locations `X0` (X0, one row per NF).", "dgc"))
 end
 
 @testset "docstrings: every exported and public name" begin
@@ -233,7 +246,7 @@ end
     io = isempty(report) ? nothing : open(report, "w")
     io === nothing || println(io, join(["name", "signature", "file", "section", "kind", "matched"], '\t'))
     for d in docs
-        fs = docfindings(d.text)
+        fs = docfindings(d.text, d.name)
         if io !== nothing
             for f in fs
                 println(io, join([d.name, d.sig, d.file, f.section, f.kind, replace(f.text, '\t' => ' ', '\n' => ' ')], '\t'))
