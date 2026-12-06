@@ -24,6 +24,8 @@ vector of coordinates per hub, enabling per-hub formatting (e.g., different colo
 - `tol` is a non-negative number. Refused with an `ArgumentError` otherwise: a negative `tol` would draw a line for
   every pair, and a `NaN` one none. `tol = Inf` draws no line. Not checked: a stated meaning.
 - `W` holds no `NaN`. Refused with an `ArgumentError` otherwise: a `NaN` entry would draw no line.
+- A `NaN` or infinite coordinate of a hub or spoke is placed in its segments as given, and Makie leaves such a segment
+  undrawn; an unused hub's coordinates are never read. Not checked: the coordinates are copied, not computed with.
 
 # Returns
 - `(X, Y)`: Tuple of `Vector{Vector{Float64}}`, each of length n (one per hub).

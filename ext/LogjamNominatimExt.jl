@@ -82,7 +82,7 @@ end
 The first match of a Nominatim `jsonv2` response with `addressdetails=1`:
 `(lon, lat, display_name, importance, house_number)`, or `missing` for no match.
 `house_number` is the match's `address.house_number`, `""` when the match is a street or a
-place and carries none, which is how `loc2lonlat` tells a house from a street (CR 26).
+place and carries none, which is how `loc2lonlat` tells a house from a street.
 """
 function _parse_response(body)
     results = JSON3.read(body)

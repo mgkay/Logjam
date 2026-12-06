@@ -252,10 +252,11 @@ and the rest) and `thousands` keep their checks and messages.
   Logjam's own calls use, so no condition is tested twice in one call; the extensions call the bodies too. A
   struct-form overload checks that the fields it reads are present, its scalar method their values.
 - **Tests.** Each new check has a test that a violating input is refused with its whole message, and a test at the
-  same boundary that the nearest accepted input returns the value v0.3.2 returned, measured on v0.3.2. Five v0.3.2
-  tests that passed an input now refused are changed to expect the refusal (`mincharge_ltl(-1)`, `dists` with `NaN`
-  and `Inf` rows, whose bit identity moves to `_dists`, the `x2ln` and `tracepath` `BoundsError`s, and the routing
-  pin above), and `totlogcost(-1.0, ...) == Inf` is kept.
+  same boundary that the nearest accepted input returns the value v0.3.2 returned, measured on v0.3.2. Six v0.3.2
+  tests that passed an input now refused are changed: five to expect the refusal (`mincharge_ltl(-1)`, `dists` with
+  `NaN` and `Inf` rows, whose bit identity moves to `_dists`, the `x2ln` and `tracepath` `BoundsError`s, and the
+  routing pin above), and a map test of `plotroute!`, whose two lists that were not routes are now routes of the same
+  shipments. `totlogcost(-1.0, ...) == Inf` is kept.
 - **The course's scripts.** The 19 lecture scripts that load Logjam, each run in three fresh processes on each
   version, print on v0.3.3 what they print on v0.3.2, except the `# Arguments` text five of them print from the
   docstrings above; none runs more than 4% slower than on v0.3.2, cold or warm (the median of the three).

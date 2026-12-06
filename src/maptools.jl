@@ -712,6 +712,9 @@ Calculates the bounding box for a set of geographic coordinates, with optional e
 - `xexpand` and `yexpand` are finite numbers greater than -0.5. Refused with an `ArgumentError` otherwise: a `NaN`
   would make the box `NaN`, and -0.5 or less would invert it. An expansion between -0.5 and 0 gives a smaller box about
   the same center, and an expansion past 180 in longitude is clamped to -180 and 180. Not checked: stated meanings.
+- Longitudes are taken as given, from the least to the greatest, so a set that crosses ±180 gets the box the long way
+  round: 179 and -179 give -179 to 179. Not checked: a stated meaning; the box does not cross ±180, and a longitude
+  past 180 is clamped to it.
 
 # Details
 - The function first calculates the minimum and maximum values of `x` and `y`, ignoring any `NaN` values.
