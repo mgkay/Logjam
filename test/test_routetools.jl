@@ -2900,13 +2900,6 @@ _c66r_refuses(f, text) = (e = _c66r_thrown(f); e isa ArgumentError && occursin(t
 end
 
 @testset "CR 66 (v0.3.3) routing: scanTW, and G6 (the first stop's window is tested)" begin
-    @test _c66r_refuses(() -> Logjam.scanTW([0, 1], [0], [0, 0], [1, 1]), "scanTW:")
-    @test _c66r_refuses(() -> Logjam.scanTW(Int[], Int[], Int[], Int[]), "scanTW: the route must have at least one stop.")
-    @test _c66r_refuses(() -> Logjam.scanTW([0, -1], [0, 0], [0, 0], [1, 1]), "scanTW: `t[2]` must be a finite, non-negative time; got -1.")
-    @test _c66r_refuses(() -> Logjam.scanTW([0, 1], [0, NaN], [0, 0], [1, 1]), "scanTW: `u[2]` must be a finite, non-negative time; got NaN.")
-    @test _c66r_refuses(() -> Logjam.scanTW([0, 1], [0, 0], [NaN, 0], [1, 1]), "scanTW: `ℓ[1]` must not be NaN.")
-    @test _c66r_refuses(() -> Logjam.scanTW([0, 1], [0, 0], [0, 0], [1, NaN]), "scanTW: `h[2]` must not be NaN.")
-    @test _c66r_refuses(() -> Logjam.scanTW([0, 1], [0, 0], [Inf, 0], [Inf, 1]), "scanTW:")
     # G6 option B: a first stop reached after it closes is infeasible, as every later stop already was.
     @test Logjam.scanTW([0, 1], [2, 0], [0, 0], [1, 10])[1] == Inf            # first stop: service 2 after it closes at 1
     @test Logjam.scanTW([0, 1], [0, 2], [0, 0], [10, 1])[1] == Inf            # the same window at stop 2 already agreed
@@ -2940,58 +2933,226 @@ end
     @test rteTC(vcat(RPIN_L30[1:4], RPIN_L30[1:4]), RPIN_SH30, _rp_D30()) > 0   # the same four shipments as a route
 end
 
-@testset "CR 66 (v0.3.3) routing: twoopt, mincostinsert, pairwisesavings, savings, subtours" begin
-    Ct = [0 4 9 7; 4 0 3 8; 9 3 0 5; 7 8 5 0.0]
-    @testset "twoopt(π, C)" begin
-        @test _c66r_refuses(() -> twoopt([1, 2, 3, 1], [0 1 2; 1 0 1]), "twoopt: `C` must be a square matrix; got 2×3.")
-        @test _c66r_refuses(() -> twoopt([1, 2, 5, 1], Ct), "is not a location of `C` (1:4)")
-        @test _c66r_refuses(() -> twoopt([1, 2, 3, 4], Ct), "twoopt: `π` must be a closed tour (`π[1] == π[end]`); got [1, 2, 3, 4].")
-        @test _c66r_refuses(() -> twoopt([1, 2, 3, 4, 1], [0 NaN 1 1; 4 0 3 8; 9 3 0 5; 7 8 5 0.0]), "twoopt: `C[1, 2]` must not be NaN or negative; got NaN.")
-        @test _c66r_refuses(() -> twoopt([1, 2, 3, 4, 1], [0 -4 9 7; 4 0 3 8; 9 3 0 5; 7 8 5 0.0]), "must not be NaN or negative")
-        r = twoopt([1, 2, 3, 4, 1], Ct)
-        @test r isa NamedTuple || r isa Tuple || r isa AbstractVector
-        # G8(c), option A: an Inf in an asymmetric C is a legal cost; the delta method may stop at a costlier tour
-        Ci = [0 4 Inf 7; 4 0 3 8; 9 3 0 5; 7 8 5 0.0]
-        @test _c66r_thrown(() -> twoopt([1, 2, 3, 4, 1], Ci)) === nothing
+# ==== v0.3.3 (CR 66, component 4), T2 at the boundary: each refusal has its message and the nearest valid input,
+# whose value is what v0.3.2 returned (measured on the v0.3.2 worktree, 2026-12-05; a call v0.3.2 answered silently
+# is noted). Each line carries a tag, `# <id> R` for the refusal and `# <id> B` for the boundary.
+const _c66r_D = [  0 300  30 280  60 335
+                 300   0 280  30 335  60
+                  30 280   0 250  90 340
+                 280  30 250   0 340  90
+                  60 335  90 340   0 275
+                 335  60 340  90 275   0]
+const _c66r_Ct = [0 4 9 7; 4 0 3 8; 9 3 0 5; 7 8 5 0.0]
+const _c66r_Ci = [0 4 Inf 7; 4 0 3 8; 9 3 0 5; 7 8 5 0.0]      # one arc not allowed
+const _c66r_sh = DataFrame(b = [1, 3, 5], e = [2, 4, 6], q = [10.0, 10, 10], s = [30.0, 30, 30])
+const _c66r_shb = DataFrame(b = [1, 3, 5], e = [2, 4, 6])
+const _c66r_w = DataFrame(b = [1, 3], e = [2, 4], tL = [1.0, 1.0], tU = [1.0, 1.0],
+                          tbmin = [0.0, 0.0], tbmax = [10000.0, 10000.0], temin = [0.0, 0.0], temax = [10000.0, 10000.0])
+const _c66r_rt = [1, 2, 1, 2]
+_c66r_tcx(r) = (r.TC, r.Xflg)
+function _c66r_set(M, i, j, v); A = float.(M); A[i, j] = v; return A; end
+function _c66r_with(df, col, vals); d = copy(df); d[!, col] = vals; return d; end
+_c66r_h(r) = Float64(sum(abs.(diff(r))))
+const _c66r_hs = r -> rteTC(r, _c66r_shb, _c66r_D)
+_c66r_msgis(f, msg) = (e = _c66r_thrown(f); e isa ArgumentError && e.msg == msg)
+
+@testset "CR 66 (v0.3.3) T2 boundaries: rteTC" begin
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, DataFrame(b = [1, 3, 5]), _c66r_D), "rteTC: `sh` must have columns `b` and `e`.")   # rteTC-3 R
+    @test isequal(rteTC(_c66r_rt, _c66r_shb, _c66r_D), 340)   # rteTC-3 B
+    @test _c66r_msgis(() -> rteTC([1, 1], DataFrame(b = [1], e = [9]), _c66r_D), "rteTC: location 9 is not a row and column of `C` (1:6).")   # rteTC-4 R
+    @test isequal(rteTC([1, 1], DataFrame(b = [1], e = [6]), _c66r_D), 335)   # rteTC-4 B
+    @test _c66r_msgis(() -> rteTC([1, 1], _c66r_shb[1:1, :], _c66r_D, (b = 9, e = 9)), "rteTC: location 9 is not a row and column of `C` (1:6).")   # rteTC-4tr R
+    @test isequal(rteTC([1, 1], _c66r_shb[1:1, :], _c66r_D, (b = 6, e = 6)), 695)   # rteTC-4tr B
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, _c66r_sh, _c66r_set(_c66r_D, 1, 3, -5)), "rteTC: `C[1, 3]` must not be NaN or negative; got -5.0.")   # rteTC-5neg R
+    @test isequal(rteTC(_c66r_rt, _c66r_sh, _c66r_set(_c66r_D, 1, 3, 0)), 310.0)   # rteTC-5neg B
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, _c66r_sh, _c66r_set(_c66r_D, 1, 3, NaN)), "rteTC: `C[1, 3]` must not be NaN or negative; got NaN.")   # rteTC-5nan R
+    @test isequal(rteTC(_c66r_rt, _c66r_sh, _c66r_set(_c66r_D, 1, 3, Inf)), Inf)   # rteTC-5nan B
+    @test isequal(rteTC(_c66r_rt, _c66r_sh, _c66r_set(_c66r_D, 6, 1, NaN)), 340.0)   # rteTC-5unread-nan B
+    @test isequal(rteTC(_c66r_rt, _c66r_sh, _c66r_set(_c66r_D, 6, 1, -5)), 340.0)   # rteTC-5unread-neg B
+    @test isequal(rteTC(_c66r_rt, _c66r_sh, _c66r_set(_c66r_D, 2, 2, NaN)), 340.0)   # rteTC-5unread-diag B
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_set(_c66r_D, 6, 1, NaN), (Kwt = 100,); full = true)), (340.0, 1))   # rteTC-5unread-full B
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_D, (Kwt = 100,); full = true)), (340.0, 1))   # rteTC-5unread-ref B
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_set(_c66r_D, 1, 3, Inf), (;); full = true)), (Inf, 1))   # rteTC-6inf B
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_set(_c66r_D, 1, 3, Inf), (maxTC = 1000,); full = true)), (Inf, -4))   # rteTC-6inf-maxTC B
+    @test isequal(rteTC(_c66r_rt, _c66r_sh, _c66r_set(_c66r_D, 3, 3, 7)), 340.0)   # rteTC-7diag B
+    @test isequal(rteTC([1, 1], DataFrame(b = [3], e = [3]), _c66r_set(_c66r_D, 3, 3, 7)), 0.0)   # rteTC-7diag-same B
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, _c66r_sh, _c66r_D, (Kwt = NaN,)), "rteTC: `tr.Kwt` must be non-negative; got NaN.")   # rteTC-10Kwt R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_D, (Kwt = 0,); full = true)), (Inf, -2))   # rteTC-10Kwt B
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_D, (Kwt = Inf,); full = true)), (340.0, 1))   # rteTC-10Kwt-Inf B
+    @test isequal(rteTC(_c66r_rt, _c66r_sh, _c66r_D, (Kwt = 0,)), Inf)   # rteTC-10Kwt-plain B
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, _c66r_sh, _c66r_D, (Kwt = -1,)), "rteTC: `tr.Kwt` must be non-negative; got -1.")   # rteTC-10Kwtneg R
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, _c66r_sh, _c66r_D, (Kcu = -1,)), "rteTC: `tr.Kcu` must be non-negative; got -1.")   # rteTC-10Kcu R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_D, (Kcu = 0,); full = true)), (Inf, -3))   # rteTC-10Kcu B
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_D, (Kcu = Inf,); full = true)), (340.0, 1))   # rteTC-10Kcu-Inf B
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, _c66r_sh, _c66r_D, (Kcu = NaN,)), "rteTC: `tr.Kcu` must be non-negative; got NaN.")   # rteTC-10Kcunan R
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, _c66r_sh, _c66r_D, (maxTC = -1,)), "rteTC: `tr.maxTC` must be non-negative; got -1.")   # rteTC-10maxTC R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_D, (maxTC = 0,); full = true)), (Inf, -4))   # rteTC-10maxTC B
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_D, (maxTC = Inf,); full = true)), (340.0, 1))   # rteTC-10maxTC-Inf B
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, _c66r_sh, _c66r_D, (maxTC = NaN,)), "rteTC: `tr.maxTC` must be non-negative; got NaN.")   # rteTC-10maxTCnan R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_D, (Kwt = 30,); full = true)), (340.0, 1))   # rteTC-11Kwt-ok B
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_D, (Kwt = 20,); full = true)), (340.0, 1))   # rteTC-11Kwt-tight B
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_D, (Kwt = 19.5,); full = true)), (Inf, -2))   # rteTC-11Kwt-over B
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, _c66r_with(_c66r_sh, :q, [10.0, -10, 10]), _c66r_D, (Kwt = 25,)), "rteTC: `sh.q[2]` must be a finite, non-negative weight; got -10.0.")   # rteTC-14neg R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_sh, :q, [10.0, 0, 10]), _c66r_D, (Kwt = 25,); full = true)), (340.0, 1))   # rteTC-14neg B
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, _c66r_with(_c66r_sh, :q, [10.0, NaN, 30]), _c66r_D, (Kwt = 25,)), "rteTC: `sh.q[2]` must be a finite, non-negative weight; got NaN.")   # rteTC-14nan R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_sh, :q, [0.0, 0.0, 10]), _c66r_D, (Kwt = 0,); full = true)), (340.0, 1))   # rteTC-14q0 B
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_sh, :q, [10.0, 10, NaN]), _c66r_D, (Kwt = 25,); full = true)), (340.0, 1))   # rteTC-14unread B
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_shb, _c66r_D, (Kwt = 1,); full = true)), (340.0, 1))   # rteTC-15noq B
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, _c66r_sh[:, [:b, :e, :q]], _c66r_D, (Kcu = 100,)), "Shipments must have a column \"s\" (density) for the cube capacity check.")   # rteTC-16 R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_D, (Kcu = 100,); full = true)), (Inf, -3))   # rteTC-16 B
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, _c66r_with(_c66r_sh, :s, [-5.0, 30, 30]), _c66r_D, (Kcu = 100,)), "rteTC: `sh.s[1]` must be a positive, finite density; got -5.0.")   # rteTC-17neg R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_sh, :s, [1.0, 30, 30]), _c66r_D, (Kcu = 100,); full = true)), (Inf, -3))   # rteTC-17neg B
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, _c66r_with(_c66r_sh, :s, [0.0, 30, 30]), _c66r_D, (Kcu = 100,)), "rteTC: `sh.s[1]` must be a positive, finite density; got 0.0.")   # rteTC-17zero R
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, _c66r_with(_c66r_sh, :s, [Inf, 30, 30]), _c66r_D, (Kcu = 100,)), "rteTC: `sh.s[1]` must be a positive, finite density; got Inf.")   # rteTC-17inf R
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, _c66r_with(_c66r_sh, :s, [NaN, 30, 30]), _c66r_D, (Kcu = 100,)), "rteTC: `sh.s[1]` must be a positive, finite density; got NaN.")   # rteTC-17nan R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_sh, :s, [30.0, 30, NaN]), _c66r_D, (Kcu = 100,); full = true)), (Inf, -3))   # rteTC-17unread B
+    @test _c66r_msgis(() -> _c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_w, :tL, [NaN, 1.0]), _c66r_D, (;); full = true)), "rteTC: `sh.tL[1]` must be a finite, non-negative time; got NaN.")   # rteTC-18tL R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_w, :tL, [0.0, 1.0]), _c66r_D, (;); full = true)), (343.0, 1))   # rteTC-18tL B
+    @test _c66r_msgis(() -> _c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_w, :tL, [-1.0, 1.0]), _c66r_D, (;); full = true)), "rteTC: `sh.tL[1]` must be a finite, non-negative time; got -1.0.")   # rteTC-18tLneg R
+    @test _c66r_msgis(() -> _c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_w, :tU, [1.0, NaN]), _c66r_D, (;); full = true)), "rteTC: `sh.tU[2]` must be a finite, non-negative time; got NaN.")   # rteTC-18tU R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_w, :tU, [1.0, 0.0]), _c66r_D, (;); full = true)), (343.0, 1))   # rteTC-18tU B
+    @test _c66r_msgis(() -> _c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_w, :tU, [1.0, -1.0]), _c66r_D, (;); full = true)), "rteTC: `sh.tU[2]` must be a finite, non-negative time; got -1.0.")   # rteTC-18tUneg R
+    @test _c66r_msgis(() -> _c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_w, :tL, [Inf, 1.0]), _c66r_D, (;); full = true)), "rteTC: `sh.tL[1]` must be a finite, non-negative time; got Inf.")   # rteTC-18tLinf R
+    @test _c66r_msgis(() -> _c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_w, :tbmin, [NaN, 0.0]), _c66r_D, (;); full = true)), "rteTC: `sh.tbmin[1]` must not be NaN.")   # rteTC-19lo R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_w, :tbmin, [-Inf, 0.0]), _c66r_D, (;); full = true)), (344.0, 1))   # rteTC-19lo B
+    @test _c66r_msgis(() -> _c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_w, :temax, [10000.0, NaN]), _c66r_D, (;); full = true)), "rteTC: `sh.temax[2]` must not be NaN.")   # rteTC-19hi R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_w, :temax, [10000.0, Inf]), _c66r_D, (;); full = true)), (344.0, 1))   # rteTC-19hi B
+    @test _c66r_msgis(() -> _c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_with(_c66r_w, :tbmin, [Inf, 0.0]), :tbmax, [Inf, 10000.0]), _c66r_D, (;); full = true)), "rteTC: shipment 1's window opens at `Inf` and never closes; leave the fields out for no window.")   # rteTC-19inf R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_w, :tbmin, [-Inf, 0.0]), _c66r_D, (;); full = true)), (344.0, 1))   # rteTC-19inf B
+    @test _c66r_msgis(() -> _c66r_tcx(rteTC(_c66r_rt, _c66r_w, _c66r_D, (b = 1, e = 1, tbmin = NaN, tbmax = 10000.0); full = true)), "rteTC: `tr.tbmin` must not be NaN.")   # rteTC-19truck-nan R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_w, _c66r_D, (b = 1, e = 1, tbmin = -Inf, tbmax = 10000.0); full = true)), (624.0, 1))   # rteTC-19truck-nan B
+    @test _c66r_msgis(() -> _c66r_tcx(rteTC(_c66r_rt, _c66r_w, _c66r_D, (b = 1, e = 1, tbmin = Inf, tbmax = Inf); full = true)), "rteTC: the truck's start window opens at `Inf` and never closes; leave the fields out for no window.")   # rteTC-19truck-inf R
+    @test _c66r_msgis(() -> _c66r_tcx(rteTC(_c66r_rt, _c66r_w, _c66r_D, (b = 1, e = 1, temin = Inf, temax = Inf); full = true)), "rteTC: the truck's end window opens at `Inf` and never closes; leave the fields out for no window.")   # rteTC-19truck-endinf R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_w, _c66r_D, (b = 1, e = 1, tbmin = 0.0, tbmax = 10000.0); full = true)), (624.0, 1))   # rteTC-19truck-ok B
+    @test _c66r_msgis(() -> _c66r_tcx(rteTC(_c66r_rt, _c66r_w, _c66r_D, (b = 1,); full = true)), "Time windows need a truck with both locations, `b` and `e`, or neither.")   # rteTC-20 R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_w, _c66r_D, (b = 1, e = 1); full = true)), (624.0, 1))   # rteTC-20 B
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_with(_c66r_w, :tbmax, [Inf, Inf]), _c66r_D, (;); full = true)), (344.0, 1))   # rteTC-21nowin B
+    @test _c66r_msgis(() -> _c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_D, (b = [1, 2], e = [1, 2]); full = true)), "rteTC: `tr.b` and `tr.e` must each be one location with `full = true` or a depot truck; got [1, 2].")   # rteTC-8full R
+    @test _c66r_msgis(() -> rteTC(_c66r_rt, _c66r_sh, _c66r_D, (b = [1, 2], e = [1, 2], Kwt = 100)), "rteTC: `tr.b` and `tr.e` must each be one location with `full = true` or a depot truck; got [1, 2].")   # rteTC-8depot R
+    @test isequal(rteTC(_c66r_rt, _c66r_sh, _c66r_D, (b = [1, 2], Kwt = 100)), 940)   # rteTC-9 B
+    @test isequal(_c66r_tcx(rteTC([1, 1, 2, 2], _c66r_sh, _c66r_D, (b = 1, e = 1, Kwt = 100); full = true)), (1110.0, 1))   # rteTC-12depot B
+    @test isequal(rteTC([1, 1, 2, 2], _c66r_sh, _c66r_D, (b = 1, e = 1)), 1110)   # rteTC-13plain B
+    @test isequal(_c66r_tcx(rteTC([1, 1], DataFrame(b = [3], e = [4]), _c66r_D, (b = 1, e = 1, tbmin = 10.0, tbmax = 8.0); full = true)), (Inf, -5))   # G6a R
+    @test isequal(_c66r_tcx(rteTC([1, 1], DataFrame(b = [3], e = [4]), _c66r_D, (b = 1, e = 1, tbmin = 10.0, tbmax = 10.0); full = true)), (560.0, 1))   # G6a B
+    @test isequal(_c66r_tcx(rteTC([1, 1], DataFrame(b = [3], e = [4]), _c66r_D, (b = 1, e = 1, tbmin = 8.0, tbmax = 10.0); full = true)), (560.0, 1))   # G6a-8to10 B
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, DataFrame(b = [1, 3], e = [2, 4], tL = [3.0, 3.0], tbmin = [0.0, 0.0], tbmax = [1.0, 10000.0]), _c66r_D, (;); full = true)), (Inf, -5))   # G6b R
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, DataFrame(b = [1, 3], e = [2, 4], tL = [3.0, 3.0], tbmin = [0.0, 0.0], tbmax = [3.0, 10000.0]), _c66r_D, (;); full = true)), (346.0, 1))   # G6b B
+    @test isequal(_c66r_tcx(rteTC(_c66r_rt, DataFrame(b = [1, 3], e = [2, 4], tL = [3.0, 3.0], tbmin = [0.0, 0.0], tbmax = [10000.0, 1.0]), _c66r_D, (;); full = true)), (Inf, -5))   # G6b-second R
+    @test isequal(_c66r_tcx(rteTC([1, 1], DataFrame(b = [1], e = [2], tL = [3.0], tbmin = [0.0], tbmax = [1.0]), _c66r_D, (;); full = true)), (Inf, -5))   # G6b-mid R
+    @test isequal(_c66r_tcx(rteTC([1, 1], DataFrame(b = [1], e = [2], tL = [3.0], tbmin = [0.0], tbmax = [3.0]), _c66r_D, (;); full = true)), (303.0, 1))   # G6b-mid B
+end
+
+@testset "CR 66 (v0.3.3) T2 boundaries: twoopt" begin
+    @test _c66r_msgis(() -> twoopt([1, 2, 3, 1], [0 1 2; 1 0 1]), "twoopt: `C` must be a square matrix; got 2×3.")   # twoopt-pc-square R
+    @test isequal(twoopt([1, 2, 3, 1], [0 1 2; 1 0 1; 2 1 0]), (rte = [1, 2, 3, 1], TC = 4))   # twoopt-pc-square B
+    @test _c66r_msgis(() -> twoopt([1, 2, 5, 1], _c66r_Ct), "twoopt: `π[3]` = 5 is not a location of `C` (1:4).")   # twoopt-pc-loc R
+    @test isequal(twoopt([1, 2, 4, 1], _c66r_Ct), (rte = [1, 2, 4, 1], TC = 19.0))   # twoopt-pc-loc B
+    @test _c66r_msgis(() -> twoopt([1, 2, 3, 4], _c66r_Ct), "twoopt: `π` must be a closed tour (`π[1] == π[end]`); got [1, 2, 3, 4].")   # twoopt-pc-open R
+    @test isequal(twoopt([1, 2, 3, 4, 1], _c66r_Ct), (rte = [1, 2, 3, 4, 1], TC = 19.0))   # twoopt-pc-open B
+    @test _c66r_msgis(() -> twoopt([1, 2, 3, 4, 1], _c66r_set(_c66r_Ct, 1, 2, NaN)), "twoopt: `C[1, 2]` must not be NaN or negative; got NaN.")   # twoopt-pc-nan R
+    @test isequal(twoopt([1, 2, 3, 4, 1], _c66r_set(_c66r_Ct, 1, 2, 4)), (rte = [1, 2, 3, 4, 1], TC = 19.0))   # twoopt-pc-nan B
+    @test _c66r_msgis(() -> twoopt([1, 2, 3, 4, 1], _c66r_set(_c66r_Ct, 1, 2, -4)), "twoopt: `C[1, 2]` must not be NaN or negative; got -4.0.")   # twoopt-pc-neg R
+    @test isequal(twoopt([1, 2, 3, 4, 1], _c66r_set(_c66r_Ct, 1, 2, 0)), (rte = [1, 2, 3, 4, 1], TC = 15.0))   # twoopt-pc-neg B
+    @test isequal(twoopt([1, 2, 3, 4, 1], _c66r_set(_c66r_Ct, 1, 1, NaN)), (rte = [1, 2, 3, 4, 1], TC = 19.0))   # twoopt-pc-diag B
+    @test isequal(twoopt([1, 2, 3, 4, 1], _c66r_set(_c66r_Ct, 2, 2, -1)), (rte = [1, 2, 3, 4, 1], TC = 19.0))   # twoopt-pc-diagneg B
+    @test isequal(twoopt([1, 2, 3, 4, 1], _c66r_Ci), (rte = [1, 2, 3, 4, 1], TC = 19.0))   # twoopt-G8c-inf B
+    @test isequal(twoopt([1, 3, 2, 4, 1], _c66r_Ci), (rte = [1, 3, 2, 4, 1], TC = Inf))   # twoopt-G8c-inf2 B
+    @test isequal(twoopt([1, 2, 3, 4, 1], [0 4 9 7; 5 0 3 8; 9 2 0 5; 7 8 4 0.0]), (rte = [1, 2, 3, 4, 1], TC = 19.0))   # twoopt-pc-asym B
+    @test isequal(twoopt([1, 2, 1], _c66r_Ct), (rte = [1, 2, 1], TC = 8.0))   # twoopt-pc-short B
+    @test _c66r_msgis(() -> twoopt([1, 2, 3], _c66r_h), "twoopt: `r` must be a route (each shipment exactly twice) or a closed tour (`r[1] == r[end]`).")   # twoopt-r-notroute R
+    @test isequal(twoopt([1, 2, 1, 2], _c66r_h), (rte = [2, 1, 1, 2], TC = 2.0))   # twoopt-r-route B
+    @test isequal(twoopt([1, 3, 2, 4, 1], _c66r_h), (rte = [1, 2, 3, 4, 1], TC = 6.0))   # twoopt-r-tour B
+    @test _c66r_msgis(() -> twoopt([1, 2, 1, 2], r -> NaN), "twoopt: the route cost `rTCh` returned NaN for [1, 2, 1, 2].")   # twoopt-r-nan R
+    @test isequal(twoopt([1, 2, 1, 2], r -> length(r) == 4 && r[1] == 2 ? Inf : _c66r_h(r)), (rte = [1, 2, 2, 1], TC = 2.0))   # twoopt-r-inf B
+    @test _c66r_msgis(() -> twoopt([[1, 2, 1, 2], [3, 3]], r -> NaN), "twoopt: the route cost `rTCh` returned NaN for [1, 2, 1, 2].")   # twoopt-R-nan R
+    @test isequal(twoopt([[1, 2, 1, 2], [3, 3]], _c66r_h), (rte = [[2, 1, 1, 2], [3, 3]], TC = [2.0, 0.0]))   # twoopt-R-ok B
+    @test _c66r_msgis(() -> twoopt([[1, 2, 3, 1]], [0 1 2; 1 0 1]), "twoopt: `C` must be a square matrix; got 2×3.")   # twoopt-RC-square R
+    @test _c66r_msgis(() -> twoopt([[1, 2, 3, 4, 1]], _c66r_set(_c66r_Ct, 1, 2, NaN)), "twoopt: `C[1, 2]` must not be NaN or negative; got NaN.")   # twoopt-RC-nan R
+    @test _c66r_msgis(() -> twoopt([[1, 2, 5, 1]], _c66r_Ct), "twoopt: `R[1][3]` = 5 is not a location of `C` (1:4).")   # twoopt-RC-loc R
+    @test _c66r_msgis(() -> twoopt([[1, 2, 3, 4]], _c66r_Ct), "twoopt: `R[1]` must be a closed tour (`R[1][1] == R[1][end]`); got [1, 2, 3, 4].")   # twoopt-RC-open R
+    @test isequal(twoopt([[1, 2, 3, 4, 1]], _c66r_Ct), (rte = [[1, 2, 3, 4, 1]], TC = [19.0]))   # twoopt-RC-ok B
+    @test isequal(twoopt([[1, 2, 3, 4, 1], [2, 3, 4, 2]], _c66r_Ct), (rte = [[1, 2, 3, 4, 1], [2, 3, 4, 2]], TC = [19.0, 16.0]))   # twoopt-RC-two B
+end
+
+@testset "CR 66 (v0.3.3) T2 boundaries: mincostinsert" begin
+    @test _c66r_msgis(() -> mincostinsert(1, [1, 2, 1, 2], _c66r_h), "mincostinsert: shipment 1 is already on `rte`.")   # mci-on R
+    @test isequal(mincostinsert(3, [1, 2, 1, 2], _c66r_h), (rte = [1, 3, 3, 2, 1, 2], TC = 5.0))   # mci-on B
+    @test _c66r_msgis(() -> mincostinsert(3, [1, 2, 1, 2], r -> NaN), "mincostinsert: the route cost `rteTCh` returned NaN for [3, 1, 3, 2, 1, 2].")   # mci-nan R
+    @test isequal(mincostinsert(1, Int[], _c66r_h), (rte = [1, 1], TC = 0.0))   # mci-empty B
+    @test isequal(mincostinsert(2, [1, 1], _c66r_h), (rte = [2, 1, 1, 2], TC = 2.0))   # mci-single B
+end
+
+@testset "CR 66 (v0.3.3) T2 boundaries: pairwisesavings and savings" begin
+    @test _c66r_msgis(() -> pairwisesavings(_c66r_hs, _c66r_shb; TC1 = [1.0, 2.0]), "Independent shipment total cost must equal number of shipments.")   # pairwisesavings-TC1len R
+    @test _c66r_msgis(() -> pairwisesavings(_c66r_hs, _c66r_shb; TC1 = [1.0, NaN, 2.0]), "pairwisesavings: `TC1[2]` must not be NaN.")   # pairwisesavings-TC1nan R
+    @test isequal(pairwisesavings(_c66r_hs, _c66r_shb; TC1 = [10000.0, 200.0, 300.0]), (i = [1, 1, 2], j = [3, 2, 3], s = [9905.0, 9890.0, 70.0]))   # pairwisesavings-TC1 B
+    @test _c66r_msgis(() -> pairwisesavings(r -> NaN, _c66r_shb), "pairwisesavings: the route cost `rteTCh` returned NaN for [1, 1].")   # pairwisesavings-hnan R
+    @test isequal(pairwisesavings(_c66r_hs, _c66r_shb), (i = [1, 1, 2], j = [2, 3, 3], s = [240.0, 180.0, 95.0]))   # pairwisesavings-default B
+    @test isequal(pairwisesavings(_c66r_hs, _c66r_shb; TC1 = [Inf, 200.0, 300.0]), (i = [1, 1, 2], j = [2, 3, 3], s = [Inf, Inf, 70.0]))   # pairwisesavings-TC1-Inf B
+    @test _c66r_msgis(() -> savings(_c66r_hs, _c66r_shb; TC1 = [1.0, 2.0]), "Independent shipment total cost must equal number of shipments.")   # savings-TC1len R
+    @test _c66r_msgis(() -> savings(_c66r_hs, _c66r_shb; TC1 = [1.0, NaN, 2.0]), "savings: `TC1[2]` must not be NaN.")   # savings-TC1nan R
+    @test isequal(savings(_c66r_hs, _c66r_shb; TC1 = [10000.0, 200.0, 300.0]), [[2, 1, 3, 3, 1, 2]])   # savings-TC1 B
+    @test _c66r_msgis(() -> savings(r -> NaN, _c66r_shb), "savings: the route cost `rteTCh` returned NaN for [1, 1].")   # savings-hnan R
+    @test isequal(savings(_c66r_hs, _c66r_shb), [[3, 1, 2, 2, 1, 3]])   # savings-default B
+    @test isequal(savings(_c66r_hs, _c66r_shb; TC1 = [Inf, 200.0, 300.0]), [[3, 1, 2, 2, 1, 3]])   # savings-TC1-Inf B
+    @test _c66r_msgis(() -> savings(_c66r_hs, _c66r_shb; ijs = [1 1 5.0]), "savings: `ijs` pairs shipment 1 with itself.")   # savings-self R
+    @test isequal(savings(_c66r_hs, _c66r_shb; ijs = [1 2 5.0]), [[1, 2, 2, 1]])   # savings-self B
+    @test _c66r_msgis(() -> savings(_c66r_hs, _c66r_shb; ijs = [1.5 2 5.0]), "savings: `ijs` must hold shipment numbers; got 1.5.")   # savings-frac R
+    @test isequal(savings(_c66r_hs, _c66r_shb; ijs = [1.0 2.0 5.0]), [[1, 2, 2, 1]])   # savings-frac B
+    @test isequal(savings(_c66r_hs, _c66r_shb; ijs = [2.0 3.0 5.0]), [[3, 2, 2, 3]])   # savings-two B
+    @test _c66r_msgis(() -> savings(_c66r_hs, _c66r_shb; ijs = [1 9 5.0]), "Incorrect savings list input: a shipment index is outside 1:3.")   # savings-range R
+    @test isequal(savings(_c66r_hs, _c66r_shb; ijs = [1 3 5.0]), [[1, 3, 3, 1]])   # savings-range B
+    @test isequal(savings(_c66r_hs, _c66r_shb; ijs = nothing), [[3, 1, 2, 2, 1, 3]])   # savings-nothing R
+end
+
+@testset "CR 66 (v0.3.3) T2 boundaries: subtours" begin
+    @test _c66r_msgis(() -> Logjam.subtours([1, 2, 4]), "subtours: `succ` must be a permutation of 1:3; 4 is outside 1:3.")   # subtours-range R
+    @test isequal(Logjam.subtours([1, 2, 3]), [[1], [2], [3]])   # subtours-range B
+    @test _c66r_msgis(() -> Logjam.subtours([2, 2, 1]), "subtours: `succ` must be a permutation of 1:3; 2 appears twice.")   # subtours-dup R
+    @test _c66r_msgis(() -> Logjam.subtours([0, 1, 2]), "subtours: `succ` must be a permutation of 1:3; 0 is outside 1:3.")   # subtours-zero R
+    @test isequal(Logjam.subtours([2, 1, 3]), [[1, 2], [3]])   # subtours-two B
+    @test isequal(Logjam.subtours([2, 3, 1]), [[1, 2, 3]])   # subtours-one B
+    @test isequal(Logjam.subtours(Int[]), Vector{Int64}[])   # subtours-empty B
+end
+
+@testset "CR 66 (v0.3.3) T2 boundaries: sh2rte and rtesegsum" begin
+    @test isequal(sh2rte([5, 7], [[1, 2, 1, 2]]), (rte = [[1, 2, 1, 2], [5, 5], [7, 7]], idx1 = [5, 7]))   # sh2rte-above1 B
+    @test _c66r_msgis(() -> sh2rte([0, 1]), "sh2rte: `idx` must hold shipment numbers of 1 or more; got 0.")   # sh2rte-zero R
+    @test isequal(sh2rte([1, 2]), (rte = [[1, 1], [2, 2]], idx1 = [1, 2]))   # sh2rte-one B
+    @test isequal(rtesegsum([1, 2, 1, 2], [10, -5]), [10, 5, -5])   # rtesegsum-exact B
+    @test _c66r_msgis(() -> rtesegsum([1, 2, 1, 2], [10]), "rtesegsum: `x` has no value for shipment 2 (it has 1).")   # rtesegsum-short R
+    @test isequal(rtesegsum([1, 2, 1, 2], [10, -5, 99]), [10, 5, -5])   # rtesegsum-longer B
+end
+
+@testset "CR 66 (v0.3.3) T2 boundaries: scanTW" begin
+    @test _c66r_msgis(() -> Logjam.scanTW([0, 1], [0], [0, 0], [1, 1]), "scanTW: `t`, `u`, `ℓ` and `h` must have the same length; got 2, 1, 2, 2.")   # scanTW-len R
+    @test isequal(Logjam.scanTW([0, 1], [0, 0], [0, 0], [1, 1]), (1.0, [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]))   # scanTW-len B
+    @test _c66r_msgis(() -> Logjam.scanTW([0, 1], [0, 0], [Inf, 0], [Inf, 1]), "scanTW: stop 1's window opens at `Inf` and never closes; give `-Inf` and `Inf` for no window.")   # scanTW-open-inf R
+    @test isequal(Logjam.scanTW([0, 1], [0, 0], [Inf, 0], [5, 1])[1], Inf)   # scanTW-open-inf B
+    @test _c66r_msgis(() -> Logjam.scanTW(Int[], Int[], Int[], Int[]), "scanTW: the route must have at least one stop.")   # scanTW-nostop R
+    @test isequal(Logjam.scanTW([0], [0], [0], [1]), (0.0, [0.0], [0.0], [0.0]))   # scanTW-nostop B
+    @test _c66r_msgis(() -> Logjam.scanTW([0, -1], [0, 0], [0, 0], [1, 1]), "scanTW: `t[2]` must be a finite, non-negative time; got -1.")   # scanTW-t R
+    @test isequal(Logjam.scanTW([0, 0], [0, 0], [0, 0], [1, 1]), (0.0, [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]))   # scanTW-t B
+    @test _c66r_msgis(() -> Logjam.scanTW([0, 1], [0, NaN], [0, 0], [1, 1]), "scanTW: `u[2]` must be a finite, non-negative time; got NaN.")   # scanTW-u R
+    @test isequal(Logjam.scanTW([0, 1], [0, 0], [0, 0], [1, 1]), (1.0, [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]))   # scanTW-u B
+    @test _c66r_msgis(() -> Logjam.scanTW([0, 1], [0, 0], [NaN, 0], [1, 1]), "scanTW: `ℓ[1]` must not be NaN.")   # scanTW-l R
+    @test _c66r_msgis(() -> Logjam.scanTW([0, 1], [0, 0], [0, 0], [1, NaN]), "scanTW: `h[2]` must not be NaN.")   # scanTW-h R
+    @test isequal(Logjam.scanTW([0, 1], [0, 0], [0, 0], [1, Inf]), (1.0, [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]))   # scanTW-h B
+    @test isequal(Logjam.scanTW([-5, 1], [0, 0], [0, 0], [1, 9]), (1.0, [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]))   # scanTW-t1 B
+    @test isequal(Logjam.scanTW([0, 1, 2], [0, 0, 0], [-Inf, -Inf, -Inf], [Inf, Inf, Inf]), (NaN, [-Inf, -Inf, -Inf], [-Inf, -Inf, -Inf], [-Inf, -Inf, -Inf]))   # scanTW-allopen B
+    @test isequal(Logjam.scanTW([0, 1], [2, 0], [0, 0], [1, 10])[1], Inf)   # scanTW-G6hub B (G6: v0.3.2 returned 4.0, a schedule that starts before the window closes)
+    @test isequal(Logjam.scanTW([0, 1], [1, 0], [0, 0], [1, 10]), (2.0, [0.0, 2.0], [0.0, 2.0], [0.0, 2.0]))   # scanTW-G6exact B
+end
+
+@testset "CR 66 (v0.3.3) T2 boundaries: R2, an entry of C the route does not read is not refused (rteTC)" begin
+    base = rteTC(_c66r_rt, _c66r_sh, _c66r_D)                    # the route 1, 3, 2, 4 reads C[1, 3], C[3, 2], C[2, 4]
+    for v in (NaN, -5, Inf)
+        @test isequal(rteTC(_c66r_rt, _c66r_sh, _c66r_set(_c66r_D, 6, 1, v)), base)
+        @test isequal(rteTC(_c66r_rt, _c66r_sh, _c66r_set(_c66r_D, 2, 2, v)), base)
+        @test isequal(_c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_set(_c66r_D, 6, 1, v), (Kwt = 100,); full = true)),
+                      _c66r_tcx(rteTC(_c66r_rt, _c66r_sh, _c66r_D, (Kwt = 100,); full = true)))
     end
-    @testset "twoopt(r, rTCh) and twoopt(R, ...)" begin
-        h = rt -> Float64(sum(abs.(diff(rt))))
-        @test _c66r_refuses(() -> twoopt([1, 2, 3], h), "twoopt: `r` must be a route")
-        @test _c66r_refuses(() -> twoopt([1, 2, 1, 2], rt -> NaN), "twoopt: the route cost `rTCh` returned NaN for")
-        @test _c66r_refuses(() -> twoopt([[1, 2, 1, 2], [3, 3]], rt -> NaN), "returned NaN")
-        @test _c66r_thrown(() -> twoopt([1, 2, 1, 2], h)) === nothing
-    end
-    @testset "mincostinsert" begin
-        h = rt -> Float64(sum(abs.(diff(rt))))
-        @test _c66r_refuses(() -> mincostinsert(1, [1, 2, 1, 2], h), "mincostinsert: shipment 1 is already on `rte`.")
-        @test _c66r_refuses(() -> mincostinsert(3, [1, 2, 1, 2], rt -> NaN), "mincostinsert: the route cost `rteTCh` returned NaN for")
-        @test _c66r_thrown(() -> mincostinsert(3, [1, 2, 1, 2], h)) === nothing
-    end
-    @testset "pairwisesavings and savings" begin
-        shs = DataFrame(b = [1, 3, 5], e = [2, 4, 6])
-        Ds = [  0 300  30 280  60 335
-              300   0 280  30 335  60
-               30 280   0 250  90 340
-              280  30 250   0 340  90
-               60 335  90 340   0 275
-              335  60 340  90 275   0]
-        h = rt -> rteTC(rt, shs, Ds)
-        for f in (pairwisesavings, savings)
-            @test _c66r_refuses(() -> f(h, shs; TC1 = [1.0, 2.0]), "Independent shipment total cost must equal number of shipments.")
-            @test _c66r_refuses(() -> f(h, shs; TC1 = [1.0, NaN, 2.0]), "$(nameof(f)): `TC1[2]` must not be NaN.")
-            @test _c66r_refuses(() -> f(rt -> NaN, shs), "returned NaN")
-        end
-        @test _c66r_thrown(() -> pairwisesavings(h, shs)) === nothing
-        @test _c66r_thrown(() -> savings(h, shs)) === nothing
-        @test savings(h, shs; ijs = nothing) == savings(h, shs)          # explicit `nothing` now means the default
-        @test _c66r_refuses(() -> savings(h, shs; ijs = [1 1 5.0]), "savings: `ijs` pairs shipment 1 with itself.")
-        @test _c66r_refuses(() -> savings(h, shs; ijs = [1 9 5.0]), "Incorrect savings list input: a shipment index is outside 1:3.")
-        @test _c66r_refuses(() -> savings(h, shs; ijs = [1.5 2 5.0]), "savings: `ijs` must hold shipment numbers; got 1.5.")
-    end
-    @testset "subtours" begin
-        @test _c66r_refuses(() -> Logjam.subtours([1, 2, 4]), "subtours: `succ` must be a permutation of 1:3; 4 is outside 1:3.")
-        @test _c66r_refuses(() -> Logjam.subtours([2, 2, 1]), "subtours: `succ` must be a permutation of 1:3; 2 appears")
-        @test Logjam.subtours([2, 1, 3]) == [[1, 2], [3]] || sort(sort.(Logjam.subtours([2, 1, 3]))) == [[1, 2], [3]]
-        @test length(Logjam.subtours([2, 3, 1])) == 1
-    end
+    # G6 in rteTC: the first stop's window, the truck's start window and a first loading, are tested as every later one is
+    @test _c66r_tcx(rteTC([1, 1], DataFrame(b = [3], e = [4]), _c66r_D, (b = 1, e = 1, tbmin = 10.0, tbmax = 8.0); full = true)) == (Inf, -5)
+    @test _c66r_tcx(rteTC(_c66r_rt, DataFrame(b = [1, 3], e = [2, 4], tL = [3.0, 3.0], tbmin = [0.0, 0.0], tbmax = [1.0, 10000.0]), _c66r_D; full = true)) == (Inf, -5)
 end
