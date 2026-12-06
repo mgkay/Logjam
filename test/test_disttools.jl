@@ -369,7 +369,9 @@ using Optim: optimize
 # src/disttools.jl dgc :39-55, _dists :224-272; src/loctools.jl _aladist :539-551, _ala_locate :590-601). The
 # reference for "bit-identical": each is compared with the current function by `===`. ----
 module DkV030
-using Logjam: d1, d2
+# d1 and d2 as v0.3.2 had them, without the entry checks of v0.3.3 (the oracle must compute on the rows the checks refuse)
+d1(x₁, x₂) = float(sum(abs.(x₁ .- x₂)))
+d2(x₁, x₂) = sqrt(sum((x₁ .- x₂).^2))
 using Optim: optimize
 function dgc(xy1, xy2; unit=:mi)
     length(xy1) == length(xy2) == 2 || error("Inputs must have length 2.")
@@ -497,7 +499,9 @@ _dk_box(r, m) = hcat(-125 .+ 58 .* rand(r, m), 25 .+ 24 .* rand(r, m))         #
     # edge values; no columns; a 1-column set against a 3-column one, which the general metric broadcasts
     E = [0.0 -0.0; 1e300 -1e300; 1e-300 2e-300; 1.0 NaN; Inf 0.0; 3.0 4.0]
     for p in Any[1, 2, 3.0, Inf]
-        @test _dk_bitsame(dists(E, E, p), DkV030._dists(E, E, p))
+        # v0.3.3 refuses a NaN or Inf coordinate at the entry; the arithmetic is covered on the unchecked kernel
+        @test_throws ErrorException("dists: coordinates must be finite numbers; got NaN in row 4 of `X1`.") dists(E, E, p)
+        @test _dk_bitsame(Logjam._dists(E, E, p), DkV030._dists(E, E, p))
         @test _dk_bitsame(dists(zeros(3, 0), zeros(4, 0), p), DkV030._dists(zeros(3, 0), zeros(4, 0), p))
     end
     G = [0.0 0.0; 180.0 0.0; -180.0 0.0; 0.0 90.0; 0.0 -90.0; 179.9 10.0; -179.9 10.0; 1e-12 0.0]
@@ -748,4 +752,78 @@ end
     @test_throws ArgumentError dgca(P[1, :], P, a; method = "empirical")
     @test_throws ErrorException dgca(P, P, a[1:3]; method = :empirical)
     @test_throws ErrorException dgca(P, P, -a; method = :empirical)
+end
+
+# ==== C5a T2: every new refusal of the distance, inventory, road and geocoding names, by its whole message, and the
+# nearest accepted input compared with the value v0.3.2 returned for it (measured on the v0.3.2 worktree) ====
+@testset "C5a T2: the new refusals and their boundaries (test_disttools.jl)" begin
+    # dgc-3nan
+    @test_throws ErrorException("dgc: coordinates must be finite numbers; got (NaN, 35.0).") dgc((NaN, 35.0), (-80.0, 35.0))
+    @test isequal(dgc((-79.0, 35.0), (-80.0, 35.0)), 56.59761751548549)
+    # dgc-3inf
+    @test_throws ErrorException("dgc: coordinates must be finite numbers; got (Inf, 35.0).") dgc((-79.0, 35.0), (Inf, 35.0))
+    @test isequal(dgc((-79.0, 35.0), (-179.0, 35.0)), 5370.812715767297)
+    # dgc-3lat
+    @test_throws ErrorException("dgc: coordinates must be finite numbers; got (-79.0, NaN).") dgc((-79.0, NaN), (-80.0, 35.0))
+    @test isequal(dgc((-79.0, 35.5), (-80.0, 35.0)), 66.15968104239008)
+    # dgc-4n
+    @test_throws ErrorException("dgc: latitude must be between -90 and 90; got 100.") dgc((0, 100), (0, 0))
+    @test isequal(dgc((0, 90), (0, 0)), 6218.3899586992975)
+    # dgc-4s
+    @test_throws ErrorException("dgc: latitude must be between -90 and 90; got -100.") dgc((0, 0), (0, -100))
+    @test isequal(dgc((0, 0), (0, -90)), 6218.3899586992975)
+    # d1-2nan
+    @test_throws ErrorException("d1: coordinates must be finite numbers; got NaN.") d1([0.0, NaN], [1.0, 2.0])
+    @test isequal(d1([0.0, 1.0], [1.0, 2.0]), 2.0)
+    # d1-2inf
+    @test_throws ErrorException("d1: coordinates must be finite numbers; got Inf.") d1((Inf, 0.0), (1.0, 2.0))
+    @test isequal(d1((1.0e300, 0.0), (1.0, 2.0)), 1.0e300)
+    # d2-2nan
+    @test_throws ErrorException("d2: coordinates must be finite numbers; got NaN.") d2([0.0, 1.0], [NaN, 2.0])
+    @test isequal(d2([0.0, 1.0], [1.0, 2.0]), 1.4142135623730951)
+    # d2-2inf
+    @test_throws ErrorException("d2: coordinates must be finite numbers; got -Inf.") d2([0.0, -Inf], [1.0, 2.0])
+    @test isequal(d2([0.0, -1.0e150], [1.0, 2.0]), 1.0e150)
+    # dists-7X1
+    @test_throws ErrorException("dists: coordinates must be finite numbers; got NaN in row 2 of `X1`.") dists([0.0 0.0; 1.0 NaN], [1.0 1.0])
+    @test isequal(dists([0.0 0.0; 1.0 2.0], [1.0 1.0]), [1.4142135623730951; 1.0;;])
+    # dists-7X2
+    @test_throws ErrorException("dists: coordinates must be finite numbers; got Inf in row 2 of `X2`.") dists([0.0 0.0], [1.0 1.0; Inf 0.0], 3.0)
+    @test isequal(dists([0.0 0.0], [1.0 1.0; 1.0e300 0.0], 3.0), [1.2599210498948732 Inf])
+    # dists-7x
+    @test_throws ErrorException("dists: coordinates must be finite numbers; got NaN in `x`.") dists([0.0, NaN], [1.0 1.0])
+    @test isequal(dists([0.0, 1.0], [1.0 1.0]), [1.0])
+    # dists-8X2
+    @test_throws ErrorException("dists: latitude must be between -90 and 90; got 100.0 in row 2 of `X2`.") dists([0.0 0.0], [1.0 1.0; 1.0 100.0], :mi)
+    @test isequal(dists([0.0 0.0], [1.0 1.0; 1.0 90.0], :mi), [97.71009074090537 6218.3899586992975])
+    # dists-8X1
+    @test_throws ErrorException("dists: latitude must be between -90 and 90; got -100.0 in row 1 of `X1`.") dists([0.0 -100.0; 1.0 1.0], [1.0 1.0], :km)
+    @test isequal(dists([0.0 -90.0; 1.0 1.0], [1.0 1.0], :km), [10118.738324654845; 0.0;;])
+    # dists-8plane
+    @test_throws ErrorException("dists: latitude must be between -90 and 90; got 100.0 in row 1 of `X2`.") dists([0.0 0.0], [1.0 100.0], :mi)
+    @test isequal(dists([0.0 0.0], [1.0 100.0]), [100.00499987500625;;])
+    # dgca-4
+    @test_throws ErrorException("dgca: areas `a` must be finite; got Inf at 2.") dgca([0.0 0.0], [1.0 1.0; 2.0 2.0], [1.0, Inf])
+    @test isequal(dgca([0.0 0.0], [1.0 1.0; 2.0 2.0], [1.0, 1.0e6]), [97.71009074090537 376.12638903183756])
+    # dgca-5
+    @test_throws ErrorException("dgca: `unit` must be :mi, :km or :rad; got 2.") dgca([0.0 0.0], [1.0 1.0], [1.0]; unit = 2)
+    @test isequal(dgca([0.0 0.0], [1.0 1.0], [1.0]; unit = :km), [157.24938127194397;;])
+    # dgca-5s
+    @test_throws ErrorException("dgca: `unit` must be :mi, :km or :rad; got \"mi\".") dgca([0.0 0.0], [1.0 1.0], [1.0]; unit = "mi")
+    @test isequal(dgca([0.0 0.0], [1.0 1.0], [1.0]; unit = :mi), [97.71009074090537;;])
+    # dgca-5ft
+    @test_throws ErrorException("Geographic distance requires p ∈ [:mi, :km, :rad]") dgca([0.0 0.0], [1.0 1.0], [1.0]; unit = :ft)
+    @test isequal(dgca([0.0 0.0], [1.0 1.0], [1.0]; unit = :rad), [0.3761263890318375;;])
+    # dgca-6X
+    @test_throws ErrorException("dgca: coordinates must be finite numbers; got NaN in row 1 of `X`.") dgca([0.0 NaN], [1.0 1.0], [1.0])
+    @test isequal(dgca([0.0 0.5], [1.0 1.0], [1.0]), [77.24307960069892;;])
+    # dgca-6x
+    @test_throws ErrorException("dgca: coordinates must be finite numbers; got NaN in `x`.") dgca([0.0, NaN], [1.0 1.0], [1.0])
+    @test isequal(dgca([0.0, 0.5], [1.0 1.0], [1.0]), [77.24307960069892])
+    # dgca-7Xa
+    @test_throws ErrorException("dgca: latitude must be between -90 and 90; got 100.0 in row 1 of `Xa`.") dgca([0.0 0.0], [1.0 100.0], [1.0])
+    @test isequal(dgca([0.0 0.0], [1.0 90.0], [1.0]), [6218.3899586992975;;])
+    # dgca-7emp
+    @test_throws ErrorException("dgca: latitude must be between -90 and 90; got 100.0 in row 2 of `Xa`.") dgca([0.0 0.0], [1.0 1.0; 1.0 100.0], [1.0, 1.0]; method = :empirical)
+    @test isequal(dgca([0.0 0.0], [1.0 1.0; 1.0 90.0], [1.0, 1.0]; method = :empirical), [97.71051565792767 6218.3899653760545])
 end

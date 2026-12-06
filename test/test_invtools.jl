@@ -383,3 +383,101 @@ end
 end
 
 end
+
+# ==== C5a T2: every new refusal of the distance, inventory, road and geocoding names, by its whole message, and the
+# nearest accepted input compared with the value v0.3.2 returned for it (measured on the v0.3.2 worktree) ====
+@testset "C5a T2: the new refusals and their boundaries (test_invtools.jl)" begin
+    # poissoncdf-1neg
+    @test_throws ErrorException("poissoncdf: `j` must be a non-negative number; got -1.") Logjam.poissoncdf(-1, 2.0)
+    @test isequal(Logjam.poissoncdf(0, 2.0), 0.1353352832366127)
+    # poissoncdf-1nan
+    @test_throws ErrorException("poissoncdf: `j` must be a non-negative number; got NaN.") Logjam.poissoncdf(NaN, 2.0)
+    @test isequal(Logjam.poissoncdf(2.5, 2.0), 0.6766764161830635)
+    # poissoncdf-1inf
+    @test_throws ErrorException("poissoncdf: `j` must be a non-negative number; got Inf.") Logjam.poissoncdf(Inf, 2.0)
+    @test isequal(Logjam.poissoncdf(2.0, 2.0), 0.6766764161830635)
+    # poissoncdf-3neg
+    @test_throws ErrorException("poissoncdf: `μ` must be a non-negative finite number; got -0.5.") Logjam.poissoncdf(2, -0.5)
+    @test isequal(Logjam.poissoncdf(2, 0.0), 1.0)
+    # poissoncdf-3nan
+    @test_throws ErrorException("poissoncdf: `μ` must be a non-negative finite number; got NaN.") Logjam.poissoncdf(2, NaN)
+    @test isequal(Logjam.poissoncdf(2, 1.0e-300), 1.0)
+    # poissoncdf-3inf
+    @test_throws ErrorException("poissoncdf: `μ` must be a non-negative finite number; got Inf.") Logjam.poissoncdf(2, Inf)
+    @test isequal(Logjam.poissoncdf(2, 700.0), 2.422532386478319e-299)
+    # pi0-1neg
+    @test_throws ErrorException("pi0: `qmax` must be a non-negative whole number; got -1.") Logjam.pi0(-1, 2.0)
+    @test isequal(Logjam.pi0(0, 2.0), 1.0)
+    # pi0-1frac
+    @test_throws ErrorException("pi0: `qmax` must be a non-negative whole number; got 2.5.") Logjam.pi0(2.5, 2.0)
+    @test isequal(Logjam.pi0(3.0, 2.0), 0.3233235838169365)
+    # pi0-3
+    @test_throws ErrorException("pi0: `μ` must be a non-negative finite number; got NaN.") Logjam.pi0(0, NaN)
+    @test isequal(Logjam.pi0(0, 0.0), 1.0)
+    # pi0-3neg
+    @test_throws ErrorException("pi0: `μ` must be a non-negative finite number; got -0.5.") Logjam.pi0(4, -0.5)
+    @test isequal(Logjam.pi0(4, 0.0), 0.0)
+    # pi0-5zero
+    @test_throws ErrorException("pi0: `qo` must be a positive whole number; got 0.") Logjam.pi0(0, 1, 2.0)
+    @test isequal(Logjam.pi0(1, 1, 2.0), 0.5939941502901619)
+    # pi0-5neg
+    @test_throws ErrorException("pi0: `qo` must be a positive whole number; got -3.") Logjam.pi0(-3, 1, 2.0)
+    @test isequal(Logjam.pi0(3, 1, 2.0), 0.35339809120285043)
+    # pi0-5frac
+    @test_throws ErrorException("pi0: `qo` must be a positive whole number; got 2.5.") Logjam.pi0(2.5, 1, 2.0)
+    @test isequal(Logjam.pi0(3.0, 1, 2.0), 0.35339809120285043)
+    # pi0-6
+    @test_throws ErrorException("pi0: `qmin` must be a non-negative whole number; got -2.") Logjam.pi0(2, -2, 2.0)
+    @test isequal(Logjam.pi0(2, 0, 2.0), 0.7293294335267746)
+    # pi0-6frac
+    @test_throws ErrorException("pi0: `qmin` must be a non-negative whole number; got 0.5.") Logjam.pi0(2, 0.5, 2.0)
+    @test isequal(Logjam.pi0(2, 1.0, 2.0), 0.4586588670535492)
+    # pi0-3b
+    @test_throws ErrorException("pi0: `μ` must be a non-negative finite number; got NaN.") Logjam.pi0(2, 1, NaN)
+    @test isequal(Logjam.pi0(2, 1, 0.0), 0.0)
+    # qbar-1neg
+    @test_throws ErrorException("qbar: `qmax` must be a non-negative whole number; got -1.") Logjam.qbar(-1, 2.0)
+    @test isequal(Logjam.qbar(0, 2.0), 0.0)
+    # qbar-1frac
+    @test_throws ErrorException("qbar: `qmax` must be a non-negative whole number; got 2.5.") Logjam.qbar(2.5, 2.0)
+    @test isequal(Logjam.qbar(3.0, 2.0), 1.2180175491295144)
+    # qbar-3
+    @test_throws ErrorException("qbar: `μ` must be a non-negative finite number; got -0.5.") Logjam.qbar(4, -0.5)
+    @test isequal(Logjam.qbar(4, 0.0), 4.0)
+    # qbar-3nan
+    @test_throws ErrorException("qbar: `μ` must be a non-negative finite number; got NaN.") Logjam.qbar(4, NaN)
+    @test isequal(Logjam.qbar(4, 1.0e-300), 4.0)
+    # qbar-4zero
+    @test_throws ErrorException("qbar: `qo` must be a positive whole number; got 0.") Logjam.qbar(0, 1, 2.0)
+    @test isequal(Logjam.qbar(1, 1, 2.0), 0.5413411329464508)
+    # qbar-4frac
+    @test_throws ErrorException("qbar: `qo` must be a positive whole number; got 2.5.") Logjam.qbar(2.5, 1, 2.0)
+    @test isequal(Logjam.qbar(3.0, 1, 2.0), 1.2781665639013422)
+    # qbar-5
+    @test_throws ErrorException("qbar: `qmin` must be a non-negative whole number; got -2.") Logjam.qbar(2, -2, 2.0)
+    @test isequal(Logjam.qbar(2, 0, 2.0), 0.33833820809153176)
+    # qbar-3b
+    @test_throws ErrorException("qbar: `μ` must be a non-negative finite number; got NaN.") Logjam.qbar(2, 1, NaN)
+    @test isequal(Logjam.qbar(2, 1, 0.0), 2.5)
+    # poissarr-2zero
+    @test_throws ErrorException("poissarr: `n` must be a positive number of periods; got 0.") Logjam.poissarr(2.0, 0; rng = Xoshiro(7))
+    @test isequal(Logjam.poissarr(2.0, 0.5; rng = Xoshiro(7)), [0.12751268030519133])
+    # poissarr-2neg
+    @test_throws ErrorException("poissarr: `n` must be a positive number of periods; got -1.") Logjam.poissarr(2.0, -1; rng = Xoshiro(7))
+    @test isequal(Logjam.poissarr(2.0, 1; rng = Xoshiro(7)), [0.12751268030519133])
+    # poissarr-2nan
+    @test_throws ErrorException("poissarr: `n` must be a positive number of periods; got NaN.") Logjam.poissarr(2.0, NaN; rng = Xoshiro(7))
+    @test isequal(Logjam.poissarr(2.0, 2; rng = Xoshiro(7)), [0.12751268030519133, 1.4865053741592211])
+    # poissarr-4neg
+    @test_throws ErrorException("poissarr: rates `lmb` must be non-negative and finite; got -1.0 at 2.") Logjam.poissarr([1.0, -1.0, 2.0]; rng = Xoshiro(7))
+    @test isequal(Logjam.poissarr([1.0, 0.0, 2.0]; rng = Xoshiro(7)), [0.6760475087667572, 0.956070766812635])
+    # poissarr-4inf
+    @test_throws ErrorException("poissarr: rates `lmb` must be non-negative and finite; got Inf at 2.") Logjam.poissarr([1.0, Inf]; rng = Xoshiro(7))
+    @test isequal(Logjam.poissarr([1.0, 50.0]; rng = Xoshiro(7)), [0.7363174252374247, 1.0167817936672567, 1.0177092123250377, 1.0301479868667855, 1.0387967898980235, 1.0452915803018912, 1.0735935243147288, 1.098765833963705, 1.1051805907744998, 1.1102468156964393, 1.1167641098279957, 1.1265692701665948, 1.1790177554853585, 1.1798622351447285, 1.1799034634202936, 1.22534725066486, 1.2338803181405789, 1.2442435164882981, 1.2475977482617326, 1.2577166657703371, 1.2915864039175737, 1.3108884950879804, 1.3294791122604595, 1.3589918155574863, 1.361658270943523, 1.3673041336705731, 1.3723158201320333, 1.3735373224151484, 1.4071764594512124, 1.4404092855853377, 1.4756848534345537, 1.4799301784732726, 1.506173712899478, 1.5398025672350657, 1.5634034890361603, 1.56754695990558, 1.598930873722107, 1.6298617000804532, 1.6459215369562281, 1.674696867319201, 1.696774470085866, 1.7650275936799704, 1.7866153666492628, 1.7979590804996668, 1.7986503973681478, 1.808450935588479, 1.8128470755413866, 1.8130810639472406, 1.8204459133377107, 1.8416288780703274, 1.8684713424822064, 1.9138191303206276, 1.9370720211482175, 1.9476344348959065])
+    # poissarr-5
+    @test_throws ErrorException("poissarr: at least one rate in `lmb` must be positive.") Logjam.poissarr([0.0, 0.0]; rng = Xoshiro(7))
+    @test isequal(Logjam.poissarr([0.0, 1.0]; rng = Xoshiro(7)), Float64[])
+    # poissarr-6
+    @test_throws ErrorException("poissarr: `lmb` must hold at least one rate.") Logjam.poissarr(Float64[]; rng = Xoshiro(7))
+    @test isequal(Logjam.poissarr([1.0]; rng = Xoshiro(7)), [0.25502536061038267])
+end

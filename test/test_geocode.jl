@@ -1961,3 +1961,43 @@ end
     @test isequal(Logjam._resolve_postalcode("27601"), GcV030._resolve_postalcode("27601"))
     @test isequal(Logjam._resolve_state(:NC), GcV030._resolve_state(:NC))
 end
+
+# ==== C5a T2: every new refusal of the distance, inventory, road and geocoding names, by its whole message, and the
+# nearest accepted input compared with the value v0.3.2 returned for it (measured on the v0.3.2 worktree) ====
+@testset "C5a T2: the new refusals and their boundaries (test_geocode.jl)" begin
+    PL = DataFrame(NAME = ["Raleigh", "Durham", "Cary"], ST = [:NC, :NC, :NC], LON = [-78.6382, -78.8986, -78.7811],
+                   LAT = [35.7796, 35.994, 35.7915], ALAND = [145.1, 107.4, 58.6])
+    PLnan = copy(PL); PLnan.LON = [-78.6382, NaN, -78.7811]
+    PLstr = copy(PL); PLstr.ST = ["NC", "NC", "NC"]
+    # no table, no `usplace()` in the checks: the tables here are three places of the course's own data
+    # lonlat2loc-3
+    @test_throws ArgumentError("lonlat2loc: `df` must have the columns NAME, ST, LON and LAT; ST is missing.") lonlat2loc([-78.6, 35.8], DataFrame(NAME = ["A"], LON = [-78.6], LAT = [35.8]))
+    @test isequal(lonlat2loc([-78.6, 35.8], PL).desc, "in Raleigh, NC")
+    # lonlat2loc-4
+    @test_throws ArgumentError("lonlat2loc: `df` has no places.") lonlat2loc([-78.6, 35.8], PL[1:0, :])
+    @test isequal(lonlat2loc([-78.6, 35.8], PL[1:1, :]).desc, "in Raleigh, NC")
+    # lonlat2loc-5
+    @test_throws ArgumentError("lonlat2loc: coordinates must be finite; got NaN in row 1 of `xy`.") lonlat2loc([NaN, 35.8], PL)
+    @test isequal(lonlat2loc([-78.6, 35.8], PL).desc, "in Raleigh, NC")
+    # lonlat2loc-5XY
+    @test_throws ArgumentError("lonlat2loc: coordinates must be finite; got Inf in row 2 of `XY`.") lonlat2loc([-78.6 35.8; -79.0 Inf], PL)
+    @test isequal(lonlat2loc([-78.6 35.8; -79.0 36.0], PL).desc, ["in Raleigh, NC", "in Durham, NC"])
+    # lonlat2loc-6
+    @test_throws ArgumentError("lonlat2loc: latitude must be between -90 and 90; got 100.0.") lonlat2loc([-78.6, 100.0], PL)
+    @test isequal(lonlat2loc([-78.6, 90.0], PL).desc, "3731.4 mi N of Durham, NC")
+    # lonlat2loc-6XY
+    @test_throws ArgumentError("lonlat2loc: latitude must be between -90 and 90; got -100.0.") lonlat2loc([-78.6 35.8; -79.0 -100.0], PL)
+    @test isequal(lonlat2loc([-78.6 35.8; -79.0 -90.0], PL).desc, ["in Raleigh, NC", "8690.5 mi S of Raleigh, NC"])
+    # lonlat2loc-7
+    @test_throws ArgumentError("lonlat2loc: place coordinates in `df` must be finite; got NaN in row 2.") lonlat2loc([-78.6, 35.8], PLnan)
+    @test isequal(lonlat2loc([-78.6, 35.8], PL).desc, "in Raleigh, NC")
+    # lonlat2loc-8neg
+    @test_throws ArgumentError("lonlat2loc: `threshold` must be a non-negative number; got -1.") lonlat2loc([-78.6, 35.8], PL; threshold = -1)
+    @test isequal(lonlat2loc([-78.6, 35.8], PL; threshold = 0).desc, "2.6 mi NE of Raleigh, NC")
+    # lonlat2loc-8nan
+    @test_throws ArgumentError("lonlat2loc: `threshold` must be a non-negative number; got NaN.") lonlat2loc([-78.6, 35.8], PL; threshold = NaN)
+    @test isequal(lonlat2loc([-78.6, 35.8], PL; threshold = 4.0).desc, "in Raleigh, NC")
+    # lonlat2loc-9
+    @test_throws ArgumentError("lonlat2loc: the ST column of `df` must hold Symbols; got String.") lonlat2loc([-78.6, 35.8], PLstr)
+    @test isequal(lonlat2loc([-78.6, 35.8], PL).desc, "in Raleigh, NC")
+end

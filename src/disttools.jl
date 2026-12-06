@@ -14,15 +14,20 @@ radius, 3958.75 mi or 6371.00 km.
 - `xy₂`: Tuple or vector of (longitude, latitude) for the second point.
 - `unit`: Distance unit — `:mi` (miles, default), `:km` (kilometers), or `:rad` (radians of arc).
 
+# Assumes
+- Each point is a (longitude, latitude) pair in degrees, a tuple or vector of length 2. Refused with an error
+  otherwise. The order is not checked: a swapped pair is itself a valid pair, and is read as given.
+- `unit` is `:mi`, `:km` or `:rad`. Refused with an error otherwise.
+- Each coordinate is a finite number. Refused with an error otherwise.
+- Latitude is between -90 and 90. Refused with an error otherwise.
+- A longitude beyond 180 in size is read as the same meridian, since the haversine is periodic in longitude. Not
+  checked: a stated meaning.
+
 # Returns
 - Great circle distance in the specified unit.
 
-# Matlog's Earth model
-Matlog's `dists` uses a latitude-dependent radius instead of the sphere's. The two differ by
-less than 0.1% at the latitudes of North Carolina (Raleigh to Charlotte, 129.759 mi on the
-sphere and 129.655 mi with Matlog's radius), below the precision of any data the course uses,
-so a Matlog or 2022 MATLAB great-circle number agrees with `dgc` to about three significant
-figures. The arc itself (`unit = :rad`) is the same in both.
+The sphere has a constant radius. A model with a latitude-dependent radius differs from it by less than 0.1% at the
+latitudes of North Carolina, below the precision of typical location data.
 
 # Example
 Distance from Raleigh to Charlotte (rounded for a stable, cross-platform doctest — the
@@ -35,10 +40,35 @@ round(dgc((-78.6382, 35.7796), (-80.8431, 35.2271)); digits=1)
 
 129.8
 ```
+
+# Extended help
+Matlog's `dists` uses a latitude-dependent radius instead of the sphere's. The two differ by less than 0.1% at the
+latitudes of North Carolina (Raleigh to Charlotte, 129.759 mi on the sphere and 129.655 mi with Matlog's radius), below
+the precision of typical location data, so a Matlog or 2022 MATLAB great-circle number agrees with `dgc` to about three
+significant figures. The arc itself (`unit = :rad`) is the same in both.
 """
 function dgc(xy1, xy2; unit=:mi)
     length(xy1) == length(xy2) == 2 || error("Inputs must have length 2.")
     unit in (:mi, :km, :rad) || error("Unit must be :mi, :km, or :rad")   # a tuple: no allocation per call (A5)
+    _checkpoint(xy1, "dgc")
+    _checkpoint(xy2, "dgc")
+    return _gcunit(_haversine(xy1, xy2), unit)
+end
+
+# The coordinates of one (longitude, latitude) pair are finite and its latitude is within the poles.
+function _checkpoint(xy, fn)
+    for v in xy
+        (v isa Real && isfinite(v)) || error("$fn: coordinates must be finite numbers; got ($(xy[1]), $(xy[2])).")
+    end
+    -90 <= xy[2] <= 90 || error("$fn: latitude must be between -90 and 90; got $(xy[2]).")
+    return nothing
+end
+
+# the body as v0.3.2 had it, for the callers inside Logjam that pass points of their own making (a data table's
+# coordinates, a point of a network): the check runs once at the public method, not once for each pair
+function _dgc(xy1, xy2; unit=:mi)
+    length(xy1) == length(xy2) == 2 || error("Inputs must have length 2.")
+    unit in (:mi, :km, :rad) || error("Unit must be :mi, :km, or :rad")
     return _gcunit(_haversine(xy1, xy2), unit)
 end
 
@@ -84,9 +114,11 @@ Calculate rectilinear (Manhattan, L₁) distance between two points.
 # Returns
 - Sum of absolute differences: Σ|x₁ᵢ - x₂ᵢ|.
 
-Throws `DimensionMismatch` when the two points differ in shape, for example a vector against
-a 1×k row (`P[i:i, :]`) such as `d1([0, 0], [3 4])`, which broadcasting would otherwise turn
-into a wrong number (N5).
+# Assumes
+- The two points have the same shape: for example a vector against a 1×k row (`P[i:i, :]`) such as
+  `d1([0, 0], [3 4])`, which broadcasting would otherwise turn into a wrong number. Refused with a
+  `DimensionMismatch` otherwise.
+- Each coordinate is a finite number. Refused with an error otherwise.
 
 # Example
 ```jldoctest
@@ -99,7 +131,16 @@ into a wrong number (N5).
 """
 function d1(x₁, x₂)
     _samepoint(x₁, x₂, :d1)
+    _finitepoints(x₁, x₂, "d1")
     return float(sum(abs.(x₁ .- x₂)))
+end
+
+# every coordinate of both points is a finite number
+function _finitepoints(x₁, x₂, fn)
+    for x in (x₁, x₂), v in x
+        (v isa Real && isfinite(v)) || error("$fn: coordinates must be finite numbers; got $v.")
+    end
+    return nothing
 end
 
 """
@@ -114,7 +155,9 @@ Calculate Euclidean (L₂) distance between two points.
 # Returns
 - Euclidean distance: √(Σ(x₁ᵢ - x₂ᵢ)²).
 
-Throws `DimensionMismatch` when the two points differ in shape, as [`d1`](@ref) does (N5).
+# Assumes
+- The two points have the same shape, as for [`d1`](@ref). Refused with a `DimensionMismatch` otherwise.
+- Each coordinate is a finite number. Refused with an error otherwise.
 
 # Example
 ```jldoctest
@@ -127,16 +170,17 @@ d2([0, 0], [3, 4])
 """
 function d2(x₁, x₂)
     _samepoint(x₁, x₂, :d2)
+    _finitepoints(x₁, x₂, "d2")
     return sqrt(sum((x₁ .- x₂).^2))
 end
 
+# N19: an integer `p` such as 3 is the same metric as 3.0. S15: the `unit` synonym for a great-circle `p`, and one
+# point against a point set returning a vector.
 """
     dists(X1, X2[, p]; unit) -> Matrix{Float64}
     dists(x, X2[, p]; unit) -> Vector{Float64}
 
 Compute distance matrix between two point sets using specified metric.
-
-**Replaces**: `Dgc` with unified interface supporting all metrics.
 
 # Arguments
 - `X1`: m×n matrix of m points in n dimensions
@@ -147,16 +191,32 @@ Compute distance matrix between two point sets using specified metric.
   - `2`: Euclidean (l₂) distance (default)
   - real `p ≥ 1` (incl. `Inf`): general lₚ metric `(Σ|Δ|ᵖ)^(1/p)`; `Inf` gives the
     Chebychev (l∞) distance `maximum(abs, Δ)`; an integer `p` such as `3` is the same
-    metric as `3.0` (N19)
+    metric as `3.0`
   - `:mi`, `:km`, `:rad`: Great circle distance (requires n=2, lon-lat coordinates);
     `:rad` returns radians of arc
 - `unit`: a synonym for `p` when `p` is a great-circle unit, so that `dists(X1, X2; unit = :mi)`
-  is `dists(X1, X2, :mi)` and reads like [`dgc`](@ref) and [`dgca`](@ref) (S15). Passing both
+  is `dists(X1, X2, :mi)` and reads like [`dgc`](@ref) and [`dgca`](@ref). Passing both
   `p` and `unit` is an error.
+
+# Assumes
+- `p` is a number at least 1 or one of `:mi`, `:km`, `:rad`; `p` and `unit` are not both given, and `unit` is a
+  Symbol. Refused with an error otherwise.
+- Under `p = 1` or `p = 2` the two point sets have the same number of columns, and under a great-circle unit each
+  has two. Refused otherwise: with a `DimensionMismatch` under `p = 1` or `p = 2`, with an error under a great-circle
+  unit.
+- Under a general `p` (such as `3.0` or `Inf`), point sets with different numbers of columns are broadcast, so that a
+  one-column set against a k-column one gives what broadcasting gives; any other pair of shapes raises
+  broadcasting's `DimensionMismatch`. Not checked: a stated meaning.
+- `p = Inf` is the Chebychev metric. Not checked: a stated meaning.
+- Each coordinate is a finite number. Refused with an error otherwise, naming the first row that holds a value that
+  is not.
+- Under a great-circle unit, each latitude is between -90 and 90. Refused with an error otherwise.
+- Under a great-circle unit, the columns are longitude then latitude. Not checked: a pair of columns in the other order
+  is a valid pair of columns.
 
 # Returns
 - `D`: m×k matrix where D[i,j] = distance from X1[i,:] to X2[j,:]
-- for a single point `x`, the length-k vector of its distances to the rows of `X2` (S15), so
+- for a single point `x`, the length-k vector of its distances to the rows of `X2`, so
   `dists(x, X2, :mi)` replaces `vec(dists(reshape(x, 1, :), X2, :mi))`
 
 Integer `p ∈ {1,2}` dispatches to the specialized l₁/l₂ computation; any other real value
@@ -207,15 +267,56 @@ Other metrics follow the same call form: `dists(X1, X2, 1)` (Manhattan), `dists(
 kilometers or radians.
 
 See also: [`dgc`](@ref), [`d1`](@ref), [`d2`](@ref)
+
+# Extended help
+`dists` replaces Matlog's `Dgc` with one interface for every metric.
 """
 function dists(X1::AbstractMatrix, X2::AbstractMatrix, p=nothing; unit=nothing)
-    return _dists(X1, X2, _metric(p, unit))
+    k = _metric(p, unit)
+    _distcheck("dists", X1, X2, k, "X1", "X2")
+    return _dists(X1, X2, k)
 end
 
 # S15: one point against a point set returns a vector of distances.
 function dists(x::AbstractVector, X2::AbstractMatrix, p=nothing; unit=nothing)
-    return vec(_dists(reshape(x, 1, :), X2, _metric(p, unit)))
+    k = _metric(p, unit)
+    X1 = reshape(x, 1, :)
+    _distcheck("dists", X1, X2, k, "x", "X2")
+    return vec(_dists(X1, X2, k))
 end
+
+# The checks of `dists` and of the functions that read its metric, in the order v0.3.2 raised them (the metric, then the
+# shape of the first pair, each with its own words), then the new ones, one pass over each point set: finite
+# coordinates, and under a great-circle unit latitudes within the poles. `fn` names the caller, and `n1` and `n2` the
+# point sets in the messages (a single point `x` is named without a row).
+function _distcheck(fn, X1::AbstractMatrix, X2::AbstractMatrix, p, n1, n2)
+    _checkmetric(p)
+    if size(X1, 1) > 0 && size(X2, 1) > 0
+        _checkshape(@view(X1[first(axes(X1, 1)), :]), @view(X2[first(axes(X2, 1)), :]), _shapemetric(p))
+    end
+    gc = p isa Symbol
+    for (X, n) in ((X1, n1), (X2, n2))
+        where_(i) = n == "x" ? "`x`" : "row $i of `$n`"
+        for i in axes(X, 1), j in axes(X, 2)
+            v = X[i, j]
+            (v isa Real && isfinite(v)) ||
+                error("$fn: coordinates must be finite numbers; got $v in $(where_(i)).")
+        end
+        if gc && size(X, 2) == 2
+            for i in axes(X, 1)
+                -90 <= X[i, 2] <= 90 ||
+                    error("$fn: latitude must be between -90 and 90; got $(X[i, 2]) in $(where_(i)).")
+            end
+        end
+    end
+    return nothing
+end
+
+# the kernel whose `_checkshape` the first pair meets in `_dists`: integers 1 and 2 and a great-circle unit; no other
+# metric checks a shape
+_shapemetric(p::Symbol) = _GC(p)
+_shapemetric(p::Integer) = p == 1 ? _L1() : p == 2 ? _L2() : nothing
+_shapemetric(p) = nothing
 
 # The metric from `p` and its synonym `unit` (default: Euclidean). `fn` and `pname` name the caller and its
 # metric argument in the messages (`ala` passes its own, A5).
@@ -328,6 +429,14 @@ _checkshape(x, y, ::_L1) = _samepoint(x, y, :d1)
 _checkshape(x, y, ::_L2) = _samepoint(x, y, :d2)
 _checkshape(x, y, ::_GC) = (length(x) == length(y) == 2 || error("Inputs must have length 2."); nothing)
 _checkshape(x, y, ::Union{_Lp,_Linf}) = nothing  # equal lengths: `_dists` sends any other pair to `_dists_broadcast`
+_checkshape(x, y, ::Nothing) = nothing             # a metric with no shape check of its own
+
+# The metric `p` is one `_dists` computes: a great-circle unit, or a number at least 1 (an integer is read as the float
+# `_dists` passes on, so the words are the ones v0.3.2 raised). Any other value reaches `_dists` and its method error.
+_checkmetric(p::Symbol) = (p ∈ (:mi, :km, :rad) || error("Geographic distance requires p ∈ [:mi, :km, :rad]"); nothing)
+_checkmetric(p::Integer) = (p == 1 || p == 2 || _checkmetric(float(p)); nothing)
+_checkmetric(p::Real) = (p >= 1 || error("dists: lₚ metric requires p ≥ 1 (got $p); p<1 is not a metric."); nothing)
+_checkmetric(p) = nothing
 
 # The distance matrix of the rows of X1 against those of X2 under the resolved metric `k`.
 function _distmatrix(X1::AbstractMatrix, X2::AbstractMatrix, k)
@@ -356,7 +465,7 @@ end
 
 # Symbol p: Geographic distance
 function _dists(X1::AbstractMatrix, X2::AbstractMatrix, p::Symbol)
-    p ∈ (:mi, :km, :rad) || error("Geographic distance requires p ∈ [:mi, :km, :rad]")
+    _checkmetric(p)
     return _distmatrix(X1, X2, _GC(p))
 end
 
@@ -364,7 +473,7 @@ end
 # Integer p (1, 2 and the rest) dispatches to the more specific method above; Symbol p is a distinct
 # type, so this method never captures the geographic cases — dispatch stays unambiguous.
 function _dists(X1::AbstractMatrix, X2::AbstractMatrix, p::Real)
-    p >= 1 || error("dists: lₚ metric requires p ≥ 1 (got $p); p<1 is not a metric.")
+    _checkmetric(p)
     size(X1, 2) == size(X2, 2) || return _dists_broadcast(X1, X2, p)
     return _distmatrix(X1, X2, isinf(p) ? _Linf() : _Lp(p))
 end
@@ -402,6 +511,9 @@ function _daemp(d::Real, r::Real)
     return d + 3r^2/(23d)
 end
 
+# Lecture 2.5's @eq-da2dmax is `method = :max` and its @eq-daemp is `method = :empirical`, fitted by regression to
+# simulated data (X8; the keyword and its values provisional, D7); the one-point method is A5. Lecture 2.5 runs
+# `Da = dgca(P, P, z.ALAND)` and Lecture 2.6 each ZIP code's distance as `dgca(XDC[i:i, :], XZ[j:j, :], [a])[1]`.
 """
     dgca(X, Xa, a; unit=:mi, method=:max) -> Matrix{Float64}
     dgca(x, Xa, a; unit=:mi, method=:max) -> Vector{Float64}
@@ -409,14 +521,13 @@ end
 Area-adjusted great-circle distance matrix between new-facility/point set `X` and
 demand-point set `Xa`, each demand point standing for a region of area `aⱼ` taken as a disk of the same area. With
 `method = :max`, the default, each distance is floored by the mean centroid-to-random-point distance of the disk
-(Lecture 2.5's `@eq-da2dmax`); with `method = :empirical` it is the empirical average distance to the disk's points
-(2.5's `@eq-daemp`). For a single point `x`, a vector `[lon, lat]`, the length-m vector of its
-area-adjusted distances to the rows of `Xa`: the row `dgca(reshape(x, 1, :), Xa, a)` (A5), by either method.
+(`method = :max`'s floor); with `method = :empirical` it is the empirical average distance to the disk's points.
+For a single point `x`, a vector `[lon, lat]`, the length-m vector of its area-adjusted distances to the rows of `Xa`:
+the row `dgca(reshape(x, 1, :), Xa, a)`, by either method.
 
 # Formulation
 For points ``X = \\{X_i\\}_{i=1}^n`` and demand points ``Xa = \\{Xa_j\\}_{j=1}^m`` with
-land areas ``a_j \\ge 0``, radius ``r_j = \\sqrt{a_j/\\pi}`` and ``d_{ij} = d_{gc}(X_i, Xa_j)``, `method = :max`
-(Lecture 2.5's `@eq-da2dmax`) is
+land areas ``a_j \\ge 0``, radius ``r_j = \\sqrt{a_j/\\pi}`` and ``d_{ij} = d_{gc}(X_i, Xa_j)``, `method = :max` is
 
 ```math
 D^{aa}_{ij} \\;=\\; \\max\\!\\left\\{\\, d_{gc}(X_i, Xa_j),\\;\\; \\tfrac{2}{3}\\sqrt{a_j/\\pi}\\,\\right\\},
@@ -428,7 +539,7 @@ uniformly random point in a disk of area ``a_j`` (radius ``r_j=\\sqrt{a_j/\\pi}`
 centroid distance ``\\tfrac{2}{3}r_j``). It represents the intra-zone travel a demand
 point still incurs when a facility is placed at its geographic center.
 
-`method = :empirical` (Lecture 2.5's `@eq-daemp`, fitted by regression to simulated data; X8) is
+`method = :empirical` (fitted by regression to simulated data) is
 
 ```math
 D^{aa}_{ij} \\;=\\;
@@ -440,9 +551,9 @@ d_{ij} + \\dfrac{3 r_j^{2}}{23 d_{ij}}, & \\text{otherwise},
 
 the average distance from ``X_i`` to all the points of the disk: ``\\tfrac{2}{3} r_j`` at its centroid, as the floor
 is, and more than ``d_{ij}`` outside it, where a facility still pays for the region's spread. The branch test is the
-MATLAB `dagg.m`'s, ``d < r``, so at ``d = r`` the value is ``26r/23``, a step of about 0.6% down from its limit
-``546r/480 = 1.1375r`` just below, which belongs to the fitted formula. Lecture 2.5 runs `@eq-da2dmax`, since the disk
-that stands for the region is the binding approximation, and gives `@eq-daemp` for the occasions that warrant it.
+fitted formula's own, ``d < r``, so at ``d = r`` the value is ``26r/23``, a step of about 0.6% down from its limit
+``546r/480 = 1.1375r`` just below, which belongs to the fitted formula. The default is `method = :max`, since the disk
+that stands for the region is the binding approximation; `method = :empirical` is for the occasions that warrant it.
 
 **No circuity:** the raw ``D^{aa}`` is returned; any circuity factor is applied by the
 caller. Degenerate ``a_j = 0`` gives floor ``0``, so ``D^{aa}_{ij} = d_{gc}``, by either method.
@@ -453,15 +564,26 @@ caller. Degenerate ``a_j = 0`` gives floor ``0``, so ``D^{aa}_{ij} = d_{gc}``, b
 - `a`: length-m vector of demand-point areas, in the areal unit whose square root matches
   `unit` (e.g. mi² for `unit=:mi`).
 - `unit`: distance/area unit — `:mi` (default), `:km`, or `:rad`.
-- `method`: `:max` (default) or `:empirical`, as above (X8; the keyword and its values provisional, D7).
+- `method`: `:max` (default) or `:empirical`, as above.
+
+# Assumes
+- One area for each row of `Xa`. Refused with an error otherwise.
+- Areas are non-negative. Refused with an error otherwise, NaN included.
+- Areas are finite. Refused with an error otherwise: an area of `Inf` would floor its whole column at `Inf`.
+- `method` is `:max` or `:empirical`. Refused with an `ArgumentError` otherwise.
+- `unit` is `:mi`, `:km` or `:rad`. Refused with an error otherwise.
+- Coordinates are finite numbers, and each latitude is between -90 and 90. Refused with an error otherwise, naming the
+  first row that holds a value that is not.
+- A zero area has no floor: the distance itself. Not checked: a stated meaning.
+- Each area is in the square of `unit` (mi² for `:mi`). Not checked: a number carries no unit.
+- The columns are longitude then latitude. Not checked: a swapped pair of columns is a valid pair of columns.
 
 # Returns
 - `D`: n×m matrix where `D[i,j] = max(dgc(X[i,:], Xa[j,:]; unit), (2/3)√(a[j]/π))`, or with `method = :empirical`
-  `@eq-daemp` at that distance and `r = √(a[j]/π)`.
+  the empirical formula above at that distance and `r = √(a[j]/π)`.
 
 # Example
-The call is Lecture 2.5's `Da = dgca(P, P, z.ALAND)`: points as (LON, LAT) rows and an area in mi² for each demand
-point. Here two facilities and two demand points, with areas illustrative rather than
+Points as (LON, LAT) rows and an area in mi² for each demand point. Here two facilities and two demand points, with areas illustrative rather than
 census values, chosen so that one distance is floored (rounded for a stable doctest). The
 floor of the 5,000 mi² disk is ``\\tfrac{2}{3}\\sqrt{5000/\\pi} = 26.6`` mi, which exceeds
 Raleigh's great-circle distance to Durham (20.6 mi) and is below Charlotte's (121.0 mi), so
@@ -480,9 +602,8 @@ round.(dgca(X, Xa, a); digits=1)      # 2×2 raw distances (no circuity); Durham
  82.7  121.0
 ```
 
-One point at a time, as Lecture 2.6 measures each ZIP code's distance from the plant that serves it,
-which it writes `dgca(XDC[i:i, :], XZ[j:j, :], [a])[1]`: Raleigh's distances to the same two demand
-points are the first row above.
+One point at a time, as when each ZIP code's distance from its plant is measured: Raleigh's distances to the same
+two demand points are the first row above.
 
 ```jldoctest
 Xa = [-79.79 36.07; -78.90 35.99]     # Greensboro, Durham
@@ -512,20 +633,45 @@ round.(dgca(X, Xa, [0.0, 5000.0]; method = :empirical); digits=1)
 ```
 
 See also: [`dgc`](@ref), [`dists`](@ref)
+
+# Extended help
+The empirical formula's branch test is that of the MATLAB `dagg.m`'s, `d < r`.
 """
 function dgca(X::AbstractMatrix, Xa::AbstractMatrix, a::AbstractVector; unit=:mi, method=:max)
-    size(Xa, 1) == length(a) || error("dgca: length(a) must equal the number of rows in Xa.")
-    all(a .>= 0) || error("dgca: areas a must be nonnegative.")
-    (method === :max || method === :empirical) ||
-        throw(ArgumentError("dgca: `method` is :max (the default) or :empirical; got $(repr(method))"))
-    D = dists(X, Xa, unit)                       # n×m great-circle distances
-    if method === :empirical                     # Lecture 2.5's @eq-daemp at each distance (X8)
+    _dgcacheck(X, Xa, a, unit, method, "X")
+    return _dgca(X, Xa, a, unit, method)
+end
+
+# the body as v0.3.2 had it, after the checks of `_dgcacheck`
+function _dgca(X, Xa, a, unit, method)
+    D = _dists(X, Xa, unit)                      # n×m great-circle distances
+    if method === :empirical                     # the empirical average distance at each distance (X8)
         return _daemp.(D, reshape(sqrt.(a ./ π), 1, :))
     end
     floors = _mean_zone_distance.(a)             # length-m floor per demand point
     return max.(D, reshape(floors, 1, :))
 end
 
+# The checks, v0.3.2's three first and in its order (one area for each row of `Xa`, non-negative areas, a known
+# `method`), then the new ones: finite areas, a `unit` that is a great-circle unit (a number would read as the planar
+# metric `p` of `dists`), and the coordinates and latitudes of both point sets, as `dists` checks them. `nX` names `X`
+# in a message: `"x"` for a single point.
+function _dgcacheck(X, Xa, a, unit, method, nX)
+    size(Xa, 1) == length(a) || error("dgca: length(a) must equal the number of rows in Xa.")
+    all(a .>= 0) || error("dgca: areas a must be nonnegative.")
+    (method === :max || method === :empirical) ||
+        throw(ArgumentError("dgca: `method` is :max (the default) or :empirical; got $(repr(method))"))
+    for (j, v) in enumerate(a)
+        isfinite(v) || error("dgca: areas `a` must be finite; got $v at $j.")
+    end
+    unit isa Symbol || error("dgca: `unit` must be :mi, :km or :rad; got $(repr(unit)).")
+    _distcheck("dgca", X, Xa, unit, nX, "Xa")
+    return nothing
+end
+
 # A5: one point against the demand points, a vector of distances (as `dists(x, X2)` is, S15).
-dgca(x::AbstractVector, Xa::AbstractMatrix, a::AbstractVector; unit=:mi, method=:max) =
-    vec(dgca(reshape(x, 1, :), Xa, a; unit=unit, method=method))
+function dgca(x::AbstractVector, Xa::AbstractMatrix, a::AbstractVector; unit=:mi, method=:max)
+    X = reshape(x, 1, :)
+    _dgcacheck(X, Xa, a, unit, method, "x")
+    return vec(_dgca(X, Xa, a, unit, method))
+end

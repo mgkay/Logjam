@@ -170,7 +170,7 @@ const _MAP_CLOSE_MILES = 150.0
 function _mapextent(box)
     (x0, x1), (y0, y1) = box
     xm, ym = (x0 + x1) / 2, (y0 + y1) / 2
-    return max(dgc([xm, y0], [xm, y1]), dgc([x0, ym], [x1, ym]))
+    return max(_dgc([xm, y0], [xm, y1]), _dgc([x0, ym], [x1, ym]))
 end
 
 _mapisclose(box) = _mapextent(box) <= _MAP_CLOSE_MILES
@@ -838,7 +838,7 @@ end
 # of longitude and latitude at its latitude, and the extent of those. `mapbbox(name; state)` and `mapbbox(state)`
 # both build a county's box here, so a state's box is the extent of exactly the boxes its counties have.
 function _countybox(lon::AbstractVector, lat::AbstractVector, aland::AbstractVector)
-    mpd = dgc((0, 0), (0, 1))                          # miles in a degree of latitude
+    mpd = _dgc((0, 0), (0, 1))                          # miles in a degree of latitude
     rad = sqrt.(aland ./ π)                            # radius as a disk, mi
     dlon = rad ./ (mpd .* cosd.(lat))                  # that radius in degrees of lon
     dlat = rad ./ mpd                                  # and of lat

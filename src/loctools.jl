@@ -854,7 +854,7 @@ function _ala_alloc(X, w, P, dist, rng, repair)
     local W, D
     rounds = 0
     while true
-        D = dists(Xw, P, dist)                          # n×m distance matrix (NF × EF)
+        D = _dists(Xw, P, dist)                          # n×m distance matrix (NF × EF)
         assign = [argmin(@view D[:, j]) for j in 1:m]
         W = sparse(assign, 1:m, wf, size(Xw, 1), m)
         idx0 = repair ? findall(iszero, vec(sum(W, dims=2))) : Int[]
@@ -1191,7 +1191,7 @@ function _ala(X0, w, P, metric, kernel, alloc, locate, nruns, verbose, rng)
     if alloc === nothing
         repair = locate === nothing
         alloc_fn = X -> _ala_alloc(X, w, P, metric, rng, repair)
-        loc_cost = (W, X) -> sum(W .* dists(X, P, metric))
+        loc_cost = (W, X) -> sum(W .* _dists(X, P, metric))
     else
         alloc_fn = X -> (r = alloc(X); _ala_chk_alloc(r, n, m); (r[1], r[2], X))
         loc_cost = nothing

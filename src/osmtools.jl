@@ -48,7 +48,7 @@ const _OSM_SNAP_TOL = 1e-6      # in cells: an edge this close to a grid line is
 # the area of a box (xmin, xmax, ymin, ymax) in square miles, at the box's own latitude
 function _osm_area_mi2(bb::Tuple{Real,Real,Real,Real})
     xmin, xmax, ymin, ymax = bb
-    mpd = dgc((0, 0), (0, 1))                          # miles in a degree of latitude
+    mpd = _dgc((0, 0), (0, 1))                          # miles in a degree of latitude
     return (ymax - ymin) * mpd * (xmax - xmin) * mpd * cosd((ymin + ymax) / 2)
 end
 
@@ -485,12 +485,12 @@ function joinroads(N::AbstractDataFrame, L::AbstractDataFrame, Nosm::AbstractDat
     # into the box, a link leaving u for a node farther from v; out of it, a link reaching u from a node farther from
     # v. 0 when u has none.
     function onward(u, v, into, acc)
-        pv = (nx[v], ny[v]); du = dgc(pv, (ox[u], oy[u]))
+        pv = (nx[v], ny[v]); du = _dgc(pv, (ox[u], oy[u]))
         sp = 0
         for k in (into ? outs[u] : ins[u])
             coalesce(Losm.FCLASS[k] in acc, false) || continue
             w = oa[k] == u ? ob[k] : oa[k]
-            dgc(pv, (ox[w], oy[w])) > du && (sp = max(sp, coalesce(Losm.SPEED[k], 0)))
+            _dgc(pv, (ox[w], oy[w])) > du && (sp = max(sp, coalesce(Losm.SPEED[k], 0)))
         end
         return sp
     end
@@ -501,7 +501,7 @@ function joinroads(N::AbstractDataFrame, L::AbstractDataFrame, Nosm::AbstractDat
         for u in eachindex(ox)
             okeep[u] || continue
             isfinite(r) && (abs(oy[u] - p[2]) > dy || abs(ox[u] - p[1]) > dx) && continue
-            d = dgc(p, (ox[u], oy[u]))
+            d = _dgc(p, (ox[u], oy[u]))
             d <= r && push!(cand, (d, u))
         end
         return sort!(cand)
@@ -534,7 +534,7 @@ function joinroads(N::AbstractDataFrame, L::AbstractDataFrame, Nosm::AbstractDat
         both = haskey(pick, true) && haskey(pick, false) && pick[true][1] == pick[false][1]
         for (way, (u, sp, fb)) in sort!(collect(pick), by = first, rev = true)
             both && !way && continue
-            push!(csrc, N.IDX[v]); push!(cdst, u); push!(cdist, dgc((nx[v], ny[v]), (ox[u], oy[u])))
+            push!(csrc, N.IDX[v]); push!(cdst, u); push!(cdist, _dgc((nx[v], ny[v]), (ox[u], oy[u])))
             osp = both ? max(sp, pick[false][2]) : sp
             push!(cspeed, min(coalesce(L.SPEED[k], osp), osp)); push!(cclass, coalesce(L.FCLASS[k], 0))
             push!(cdir, both ? 0 : (way ? 1 : -1)); push!(cname, ismissing(L.NAME[k]) ? missing : String(L.NAME[k]))
@@ -561,5 +561,5 @@ function joinroads(N::AbstractDataFrame, L::AbstractDataFrame, Nosm::AbstractDat
               (nnone > 0 ? "; $nnone ways of travel with no OpenStreetMap road to continue them, not joined" : "")
     end
     isempty(csrc) && @warn "No national link crosses the edge of the box $bx, so the OpenStreetMap network is not joined to the national one."
-    return prune_reindex(dfN, dfL; src_col = :SRC, dst_col = :DST, node_col = :IDX)
+    return _prune_reindex(dfN, dfL; src_col = :SRC, dst_col = :DST, node_col = :IDX)
 end

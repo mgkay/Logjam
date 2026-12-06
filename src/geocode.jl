@@ -720,10 +720,8 @@ end
 Geocode a single location string. Accepts addresses, city names, postal codes.
 
 Returns a named tuple `(LON, LAT, GC_SOURCE, GC_UNCERT, GC_STATUS)`: the same field names as
-the columns the vector and DataFrame methods return (R7/S14). At v0.2.8 the scalar method's
-metadata fields were lowercase `source`, `uncert` and `status`; `LON` and `LAT` never changed.
-The names used below, `source`, `uncert` and `status`, are these fields without the `GC_`
-prefix.
+the columns the vector and DataFrame methods return. The names used below, `source`, `uncert` and `status`,
+are these fields without the `GC_` prefix.
 
 # Address strings
 A string with a comma or a digit is read as an address, from the end: an optional five-digit
@@ -737,7 +735,7 @@ says: where the two disagree the keyword is used, with a warning.
 A string with no comma and no digit is read as a city, and a five-digit string as a postal code, and
 each enters the same tier ladder as an address string (GC), so a name that is not found falls back to
 its state: `loc2lonlat("Raliegh"; state = :NC)` answers at the `STATE` tier with status `PARTIAL`, as
-`loc2lonlat("Raliegh, NC")` does (Lecture 4.2's Code block 1 geocodes that one). With no `state`, a
+`loc2lonlat("Raliegh, NC")` does. With no `state`, a
 name or ZIP that is not found is `FAIL`, and so is a name that matches several places.
 
 # Source and status
@@ -751,16 +749,15 @@ failed query) and the tier used, so a city centroid is never returned silently. 
 or DataFrame call a state that is not a state makes that row `FAIL` (with a warning) instead of
 stopping the call.
 
-# Uncertainty, and the three ways an area becomes a distance (N25)
+# Uncertainty, and the three ways an area becomes a distance
 `uncert` is in miles. An exact address has `0`. A place, ZIP, county or state centroid has
-`(2/3)·√(a/π)` for its land area `a` in mi² (R2/S3): the mean distance from the centroid to a
+`(2/3)·√(a/π)` for its land area `a` in mi²: the mean distance from the centroid to a
 uniformly random point of a disk of that area (radius `r = √(a/π)`, mean distance `2r/3`), the
 same constant that floors [`dgca`](@ref). Two other conversions in the package differ on purpose:
 [`lonlat2loc`](@ref) calls a point "in" a place within the full radius `√(a/π)` of its centroid
 (the boundary of the equal-area disk, not the mean distance to it), and the `STATE` tier is the
 plain population-weighted mean of the county centroids' longitudes and latitudes, not
 [`wcentroid`](@ref)'s cosine-latitude weighting, with `a` the sum of the counties' land areas.
-v0.2.8's `uncert` was `0.45·√a`, a constant with no stated basis, 1.2 times larger.
 
 # Cache
 Only street addresses sent to Nominatim (the `ADDRESS` and `STREET` tiers, which need
@@ -777,6 +774,12 @@ postal-code, county and state lookups read the built-in tables and need no cache
   (the new result is appended and supersedes the old one).
 - `cache_dir = dir` is deprecated: it means `cache = joinpath(dir, "geocode_cache.csv")`.
 
+# Assumes
+- `state` is one state, not a vector: a single location takes one state. Refused with an `ArgumentError` otherwise.
+- `cache` is a file path, not a folder. Refused with an `ArgumentError` otherwise.
+- A place that is not found, or found only at a coarser tier, is reported: the status is `FAIL` or `PARTIAL`, with a
+  warning and `missing` coordinates for `FAIL`. Not refused: a stated meaning.
+
 # Examples
 ```julia
 loc2lonlat("Raleigh", state=:NC)   # => (LON, LAT, GC_SOURCE="PLACE", GC_UNCERT, GC_STATUS="OK")
@@ -787,7 +790,7 @@ loc2lonlat("123 Main St, Raleigh, NC 27601"; cache = joinpath("data", "geocode_c
 # => same result; the address is stored in data/geocode_cache.csv, so a re-run sends no query
 ```
 
-A misspelled name falls back to its state, the tier Lecture 4.2's Code block 1 shows for `"Raliegh, NC"`:
+A misspelled name falls back to its state, the state tier:
 
 ```jldoctest
 r = loc2lonlat("Raliegh"; state = :NC)
@@ -872,15 +875,20 @@ end
     loc2lonlat(v::AbstractVector{<:AbstractString}; state=nothing, cache=nothing, force_download=false)
 
 Geocode a vector of location strings. Auto-detects postal codes vs place names. Any vector of strings is
-taken (a view, or a column of a table read from a file), not only a `Vector` (v0.3.1, A4).
+taken (a view, or a column of a table read from a file), not only a `Vector`.
 
 Returns a DataFrame with INPUT, LON, LAT, GC_SOURCE, GC_UNCERT, GC_STATUS columns (the field names
 of the single-string method's result too).
 
-`state` is one state for every string, or a vector of states, one per string (R7/S14): the
+`state` is one state for every string, or a vector of states, one per string: the
 call `loc2lonlat(City; state = St)` replaces `[loc2lonlat(c; state = s) for (c, s) in
-zip(City, St)]`. An entry may be `missing` or `nothing` for no state. A vector of the wrong
-length is an `ArgumentError`.
+zip(City, St)]`. An entry may be `missing` or `nothing` for no state.
+
+# Assumes
+- A vector `state` has one entry for each string. Refused with an `ArgumentError` otherwise.
+- `cache` is a file path, not a folder. Refused with an `ArgumentError` otherwise.
+- A place that is not found is reported with a status and a warning, as for a single string. Not refused: a stated
+  meaning.
 
 `cache` and `force_download` behave as in the single-string method: the cache file, if
 one is named, is read once and the call's new address entries are appended once, at the
@@ -968,10 +976,10 @@ end
 
 Geocode a DataFrame of addresses. Inspects which columns exist to determine
 resolution tier per row. A view of a table (`view(df, rows, :)`, a `SubDataFrame`) is geocoded
-as its rows are, and the result is a new `DataFrame` (v0.3.1, A8).
+as its rows are, and the result is a new `DataFrame`.
 
 The postal-code column may be text or numeric: a ZIP read from a CSV file as an integer
-(`2139`) is zero-padded to `"02139"` inside the geocoder (N7, N8). The census tables keep their
+(`2139`) is zero-padded to `"02139"` inside the geocoder. The census tables keep their
 integer `ZCTA5` and `ZCTA3` codes.
 
 Returns the input DataFrame with LON, LAT, GC_SOURCE, GC_UNCERT, GC_STATUS appended.
@@ -981,16 +989,23 @@ Returns the input DataFrame with LON, LAT, GC_SOURCE, GC_UNCERT, GC_STATUS appen
 an address (a `Symbol` or a string), by default `STREET`, `CITY`, `STATE`, `POSTALCODE` and `COUNTY`. A row is
 geocoded from the columns the table has; a column that is not there is a part of the address that is not given.
 
-Before v0.3.1 these keywords were `street`, `city`, `state`, `postalcode` and `county` (A6). The old names still
+The keywords `street`, `city`, `state`, `postalcode` and `county` are the old names of these. They still
 work, with the same result, and are deprecated: they call `Base.depwarn`, which prints a warning only when Julia
-runs with `--depwarn=yes` (as `Pkg.test` does). They were renamed because `state` names a column here but is a
-state in the string and vector methods, and `loc2lonlat(df; state = :GA)` read `:GA` as a column that is not there
-and returned `FAIL` for every row. A `state_col` (or `state`) that names no column of the table is now an
+runs with `--depwarn=yes` (as `Pkg.test` does). `state` names a column here but is a
+state in the string and vector methods, and `loc2lonlat(df; state = :GA)` would read `:GA` as a column that is not there
+and return `FAIL` for every row. A `state_col` (or `state`) that names no column of the table is an
 `ArgumentError` that says so; to geocode every row in one state, add the state as a column.
 
 `cache` and `force_download` behave as in the single-string method: the cache file, if
 one is named, is read once and the call's new address entries are appended once, at the
 end (also when the call stops on an error, so entries already resolved are kept).
+
+# Assumes
+- Each column keyword names a column of the table or is left to its default; a `state_col` that names no column is
+  refused with an `ArgumentError`. A column keyword and its old name are not both given. Refused with an `ArgumentError`
+  otherwise.
+- `cache` is a file path, not a folder. Refused with an `ArgumentError` otherwise.
+- A row whose place is not found is reported with a status and a warning. Not refused: a stated meaning.
 
 # Examples
 ```julia
@@ -1062,14 +1077,16 @@ vector the DataFrame of the string-vector method, its `INPUT` column holding the
 keywords are the string methods'.
 
 A ZIP column read from a file is integers (`CSV.jl` reads `02139` as `2139`), and so is a list of ZIPs such as
-the four of Lecture 5.2's Code block 5 (`[27606, 32606, 48234, 27518]`): `loc2lonlat(zips)` locates them, where
-`string.(zips)` would send `2139` to `"2139"`, which is not a ZIP. An integer outside 0 to 99999 is an
-`ArgumentError`.
+four ZIP codes (`[27606, 32606, 48234, 27518]`): `loc2lonlat(zips)` locates them, where
+`string.(zips)` would send `2139` to `"2139"`, which is not a ZIP.
+
+# Assumes
+- Each ZIP code is an integer from 0 to 99999. Refused with an `ArgumentError` otherwise.
+- The keywords are the string methods', with the same conditions.
 
 # Example
-Hand [`lonlat`](@ref) the result for the matrix of coordinates the distance functions take, here for the four
-zip codes of Lecture 5.2's Code block 5 (Raleigh, Gainesville, Detroit and Cary), whose centroids that lecture
-reads from `uszcta5()`:
+Hand [`lonlat`](@ref) the result for the matrix of coordinates the distance functions take, here for four
+zip codes (Raleigh, Gainesville, Detroit and Cary):
 
 ```jldoctest
 zips = [27606, 32606, 48234, 27518]
@@ -1105,24 +1122,27 @@ end
 
 The coordinates of a table, a row or a list of geocoded places, as `[lon, lat]` for one place and an `n × 2`
 matrix (longitude first) for several: the form [`dists`](@ref), [`dgc`](@ref), [`ala`](@ref),
-[`lonlat2loc`](@ref) and the other location functions take. It is the line the course writes at every
-place it moves from a table to its distances.
+[`lonlat2loc`](@ref) and the other location functions take. It replaces `hcat(df.LON, df.LAT)`.
 
-- `lonlat(df)` takes the `LON` and `LAT` columns of any table: the `P = hcat(df.LON, df.LAT)` of Lecture 2.3's
-  Code block 2, Lecture 5.1's Code block 27 and Lecture 2.6's `P = hcat(z.LON, z.LAT)`, and the table
+- `lonlat(df)` takes the `LON` and `LAT` columns of any table, such as `P = hcat(df.LON, df.LAT)`, and the table
   [`loc2lonlat`](@ref) returns for a vector of places.
 - `lonlat(r)` takes a row of a table, or a named tuple with `LON` and `LAT` such as [`loc2lonlat`](@ref) returns
-  for one place and [`wcentroid`](@ref) for a centroid: the `[w.LON, w.LAT]` Lecture 2.2 hands `optimize` and
-  the `[c.LON, c.LAT]` of Lecture 4.1's `closest`.
-- `lonlat(v)` takes a vector of such named tuples, one for each place: Lecture 3.4's Code block 18,
-  `[getindex.(S, :LON) getindex.(S, :LAT)]` for the places `[loc2lonlat(c; state = st) for ...]` geocoded.
+  for one place and [`wcentroid`](@ref) for a centroid: the `[w.LON, w.LAT]` a solver takes as a start.
+- `lonlat(v)` takes a vector of such named tuples, one for each place: `[getindex.(S, :LON) getindex.(S, :LAT)]`
+  for the places `[loc2lonlat(c; state = st) for ...]` geocoded.
 
 A place with a `missing` `LON` or `LAT`, which is what `loc2lonlat` returns for one it did not find, is an
 `ArgumentError` that names the first such row, so a ZIP that was not found stops the call there where
 `hcat(df.LON, df.LAT)` carries the `missing` into the distances. The result is always `Float64`.
 
+# Assumes
+- The table, the row or each named tuple has `LON` and `LAT`. Refused with an `ArgumentError` otherwise.
+- No `LON` or `LAT` is `missing`. Refused with an `ArgumentError` otherwise.
+- A `NaN` coordinate is copied as it is: `lonlat` takes the columns as they are, and the function that computes with a
+  `NaN` refuses it. Not checked: a stated meaning.
+
 # Example
-Lecture 3.4's Code block 18 locates a supplier by `loc2lonlat` and takes its point (`[DC.LON DC.LAT]` is a row,
+A supplier located by `loc2lonlat` and taken as a point (`[DC.LON DC.LAT]` is a row,
 `lonlat(DC)` the vector the distance functions take):
 
 ```jldoctest
@@ -1193,13 +1213,22 @@ reported as "in City"; otherwise "X mi DIR of City".
 
 The places `df` are any table with `NAME`, `ST`, `LON` and `LAT` columns (and `ALAND` for the
 "in" radius), a `DataFrame` or a view of one; given no table, they are [`usplace`](@ref)`()`, the
-table the course passes at most of its calls (v0.3.1, A8).
+usual table.
 
 Returns a named tuple with fields: NAME, ST, dist, bearing, dir, desc.
 Geographic fields are UPPERCASE (`NAME`, `ST`; `ST isa Symbol`); metadata lowercase.
 
+# Assumes
+- `xy` has two entries, longitude then latitude. Refused with an `ArgumentError` otherwise.
+- The coordinates are finite, and the latitude is between -90 and 90. Refused with an `ArgumentError` otherwise.
+- `df` has the columns `NAME`, `ST`, `LON` and `LAT`, and at least one row. Refused with an `ArgumentError` otherwise.
+- The places' coordinates are finite. Refused with an `ArgumentError` otherwise, naming the first row that is not.
+- `threshold` is `nothing` or a non-negative number. Refused with an `ArgumentError` otherwise.
+- `df.ST` holds Symbols. Refused with an `ArgumentError` otherwise.
+- The columns are longitude then latitude. Not checked: a swapped pair is a valid pair.
+
 # Example
-Lecture 2.2 names its optimum with `lonlat2loc(xᵒ, usplace()).desc`; with no table the call is
+Naming an optimum with `lonlat2loc(xᵒ, usplace()).desc`; with no table the call is
 the same:
 
 ```jldoctest
@@ -1214,7 +1243,8 @@ xy = [-78.6382, 35.7796]
 function lonlat2loc(xy::AbstractVector, df::AbstractDataFrame = usplace(); threshold=nothing)
     length(xy) == 2 || throw(ArgumentError("xy must have length 2 [LON, LAT]"))
     XY = reshape(xy, 1, 2)
-    result = lonlat2loc(XY, df; threshold=threshold)
+    _lonlat2loccheck(XY, df, threshold, "xy")
+    result = _lonlat2loc(XY, df, threshold)
     return (NAME=result.NAME[1], ST=result.ST[1], dist=result.dist[1],
             bearing=result.bearing[1], dir=result.dir[1], desc=result.desc[1])
 end
@@ -1226,12 +1256,52 @@ Find nearest places to n×2 matrix of [LON LAT] coordinates, among the places `d
 [`usplace`](@ref)`()`).
 
 Returns DataFrame with columns: idx, NAME, ST, dist, bearing, dir, desc (`ST isa Symbol`).
+
+# Assumes
+- `XY` has two columns, longitude then latitude. Refused with an `ArgumentError` otherwise.
+- The conditions of the method for one point, for each row of `XY`.
 """
 function lonlat2loc(XY::AbstractMatrix, df::AbstractDataFrame = usplace(); threshold=nothing)
     size(XY, 2) == 2 || throw(ArgumentError("XY must have 2 columns [LON, LAT]"))
+    _lonlat2loccheck(XY, df, threshold, "XY")
+    return _lonlat2loc(XY, df, threshold)
+end
 
+# The checks of v0.3.3 after the two shape checks, in the order of the conditions: the table's columns and rows, the
+# query points, the places' coordinates, the threshold, the type of `ST`.
+function _lonlat2loccheck(XY, df, threshold, nXY)
+    for c in (:NAME, :ST, :LON, :LAT)
+        hasproperty(df, c) || throw(ArgumentError(
+            "lonlat2loc: `df` must have the columns NAME, ST, LON and LAT; $c is missing."))
+    end
+    nrow(df) > 0 || throw(ArgumentError("lonlat2loc: `df` has no places."))
+    for i in axes(XY, 1), j in 1:2
+        v = XY[i, j]
+        (v isa Real && isfinite(v)) || throw(ArgumentError(
+            "lonlat2loc: coordinates must be finite; got $v in row $i of `$nXY`."))
+    end
+    for i in axes(XY, 1)
+        -90 <= XY[i, 2] <= 90 || throw(ArgumentError(
+            "lonlat2loc: latitude must be between -90 and 90; got $(XY[i, 2])."))
+    end
+    for (i, (lo, la)) in enumerate(zip(df.LON, df.LAT))
+        (lo isa Real && la isa Real && isfinite(lo) && isfinite(la)) || throw(ArgumentError(
+            "lonlat2loc: place coordinates in `df` must be finite; got $(_nonfinite(lo, la)) in row $i."))
+    end
+    threshold === nothing || (threshold isa Real && threshold >= 0) || throw(ArgumentError(
+        "lonlat2loc: `threshold` must be a non-negative number; got $(repr(threshold))."))
+    eltype(df.ST) <: Symbol || all(x -> x isa Symbol, df.ST) || throw(ArgumentError(
+        "lonlat2loc: the ST column of `df` must hold Symbols; got $(eltype(df.ST))."))
+    return nothing
+end
+
+# the first value of a pair that is not a finite number, for the message
+_nonfinite(lo, la) = (lo isa Real && isfinite(lo)) ? la : lo
+
+# the body as v0.3.2 had it, after the checks
+function _lonlat2loc(XY, df, threshold)
     city_coords = hcat(df.LON, df.LAT)
-    D = dists(XY, city_coords, :mi)
+    D = _dists(XY, city_coords, :mi)
 
     has_aland = hasproperty(df, :ALAND)
     dir_labels = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]

@@ -211,14 +211,14 @@ function _components(T, member)
     return comp, nc
 end
 
-_dmi(T, a, b) = dgc((T.lon[a], T.lat[a]), (T.lon[b], T.lat[b]))
+_dmi(T, a, b) = _dgc((T.lon[a], T.lat[a]), (T.lon[b], T.lat[b]))
 
 # The largest distance (miles) between two of the nodes, exact when it is near `cap`: a box whose diagonal is at most
 # `cap` holds no two nodes farther apart than that, and in one whose diagonal is more than cap * sqrt(2) two nodes are
 # farther apart than `cap`; between the two every pair is measured.
 function _extent(T, nodes, cap)
     lo1, hi1 = extrema(T.lon[v] for v in nodes); lo2, hi2 = extrema(T.lat[v] for v in nodes)
-    diag = dgc((lo1, lo2), (hi1, hi2))
+    diag = _dgc((lo1, lo2), (hi1, hi2))
     (diag <= cap || diag > cap * sqrt(2) + 1e-9) && return diag
     m = 0.0
     for i in eachindex(nodes), j in i+1:lastindex(nodes)
@@ -351,7 +351,7 @@ function _seedmerge(T, members, routes)
         q = _cube(_xyz(ctr[c]...), _RMERGE); best = 0
         for dx in -1:1, dy in -1:1, dz in -1:1, s in get(grid, (q[1] + dx, q[2] + dy, q[3] + dz), Int[])
             (best == 0 || s < best) || continue
-            d = dgc(ctr[c], ctr[seeds[s]])
+            d = _dgc(ctr[c], ctr[seeds[s]])
             d <= _RMERGE || continue
             (d <= _RANY || length(intersect(routes[c], routes[seeds[s]])) >= 2) && (best = s)
         end
@@ -435,7 +435,7 @@ function _junctions(N, L, isramp)
         push!(mem, m); push!(kind, :atgrade)
         cl[m] .= length(mem)
     end
-    site = [argmin(v -> dgc(_center(T, m), (T.lon[v], T.lat[v])), m) for m in mem]
+    site = [argmin(v -> _dgc(_center(T, m), (T.lon[v], T.lat[v])), m) for m in mem]
     return (; cl, site, kind)
 end
 
@@ -469,7 +469,7 @@ function _rampjunctions(T, J, isramp)
     for c in 1:nc
         js = unique(cl[v] for v in mem[c] if cl[v] > 0)
         if isempty(js)
-            push!(kind, :ramp); push!(site, argmin(v -> dgc(_center(T, mem[c]), (T.lon[v], T.lat[v])), mem[c]))
+            push!(kind, :ramp); push!(site, argmin(v -> _dgc(_center(T, mem[c]), (T.lon[v], T.lat[v])), mem[c]))
             cl[mem[c]] .= length(site)
         elseif length(js) == 1
             for v in mem[c]
@@ -499,7 +499,7 @@ function _mainsites(T, L, J, isramp, rid)
         b = minimum(best[v] for v in mem[c])
         b == typemax(Int) && continue
         ctr = _center(T, mem[c])
-        site[c] = argmin(v -> dgc(ctr, (T.lon[v], T.lat[v])), [v for v in mem[c] if best[v] == b])
+        site[c] = argmin(v -> _dgc(ctr, (T.lon[v], T.lat[v])), [v for v in mem[c] if best[v] == b])
     end
     return (; cl = J.cl, site, kind = J.kind)
 end
@@ -742,13 +742,13 @@ function _collapse(T, N, J, isramp, C, gone, off, adj)
         else
             ctr = _center(T, m)
             cand = filter(v -> onlink[v], m); isempty(cand) && (cand = m)
-            s = argmin(v -> (dgc(ctr, (T.lon[v], T.lat[v])), N.IDX[v]), cand)
+            s = argmin(v -> (_dgc(ctr, (T.lon[v], T.lat[v])), N.IDX[v]), cand)
         end
         for v in m
             img[v] = s; rule[v] = isempty(js) ? 2 : 1
         end
     end
-    near(v, cands) = argmin(w -> (dgc((T.lon[v], T.lat[v]), (T.lon[w], T.lat[w])), N.IDX[w]), cands)
+    near(v, cands) = argmin(w -> (_dgc((T.lon[v], T.lat[v]), (T.lon[w], T.lat[w])), N.IDX[w]), cands)
     move = Dict{Int,Int}()              # a junction -> the node it moves to
     for (q, (i, j)) in enumerate(C.pairs)
         C.accept[q] || continue

@@ -152,7 +152,7 @@ end
         @test isequal(x2ln(1:2, 2:3, 1:3), [1.0, 2.0, NaN, 2.0, 3.0, NaN])
         @test x2ln(Int[], Int[], [1.0, 2.0]) == Float64[]
         @test_throws ArgumentError x2ln([1, 2], [2], [1.0, 2.0])
-        @test_throws BoundsError x2ln([1], [3], [1.0, 2.0])
+        @test_throws ArgumentError("x2ln: index 3 in `j` is outside the 2 entries of `x`.") x2ln([1], [3], [1.0, 2.0])
         # Lecture 5.2's sh2ln(sh, x) (Code block 9, 5-rte-2.qmd:637-638), exactly
         sh2ln(sh, x) = vcat(collect([x[b], x[e], NaN] for (b, e) in zip(sh.b, sh.e))...)
         sh = DataFrame(b = [1, 2, 6, 3], e = [4, 5, 1, 2])
@@ -203,7 +203,7 @@ end
         # a parent vector of another integer type
         P32 = [Int32.(p) for p in P]
         @test tracepath(P32, 1, 4) == [1, 2, 3, 4] && tracepath(P32, 1, 4) isa Vector{Int}
-        @test_throws BoundsError tracepath(P, 5, 1)
+        @test_throws ArgumentError("tracepath: location 5 is outside the 4 parent vectors of `P`.") tracepath(P, 5, 1)
         @test_throws ArgumentError tracepath([[0, 0, 0]], 1, 3)          # unreachable: the parent is 0
     end
 
@@ -1692,4 +1692,235 @@ using SparseArrays
         result = x2ln(g, x)
         @test isempty(result)
     end
+end
+
+# ==== C5a T2: every new refusal of the distance, inventory, road and geocoding names, by its whole message, and the
+# nearest accepted input compared with the value v0.3.2 returned for it (measured on the v0.3.2 worktree) ====
+@testset "C5a T2: the new refusals and their boundaries (test_roadtools.jl)" begin
+    nodes = DataFrame(IDX = 1:5, LON = [-78.0, -78.0, -79.0, -79.0, -78.5], LAT = [35.0, 36.0, 35.0, 36.0, 35.6])
+    links = DataFrame(SRC = [1, 2, 1], DST = [2, 4, 3], DIST = [69.0, 69.0, 57.0])
+    nodes_dup = DataFrame(IDX = [1, 2, 2, 4, 5], LON = nodes.LON, LAT = nodes.LAT)
+    nodes_line = DataFrame(IDX = 1:3, LON = [-78.0, -78.0, -78.0], LAT = [35.0, 36.0, 37.0])
+    links_line = DataFrame(SRC = [1, 2], DST = [2, 3], DIST = [69.0, 69.0])
+    nodes_bent = DataFrame(IDX = 1:3, LON = [-78.0, -78.0, -77.0], LAT = [35.0, 36.0, 37.0])
+    nodes_pole = DataFrame(IDX = 1:5, LON = nodes.LON, LAT = [35.0, 36.0, 35.0, 36.0, 100.0])
+    links_far = DataFrame(SRC = [1, 2, 99], DST = [2, 4, 3], DIST = [69.0, 69.0, 57.0])
+    ssum(r) = (nrow(r[1]), nrow(r[2]), round(sum(r[2].DIST), digits = 6))
+    ac(N, L, x, y; kw...) = ssum(addconnectors(N, L, x, y; kw...))
+    thn(N, L) = ssum(thin(N, L))
+    crp(N, L, x, y; kw...) = (r = cropnetwork(N, L, x, y; kw...); (nrow(r[1]), nrow(r[2]), r[1].IDX, r[2].SRC))
+    g4 = links2graph(DataFrame(SRC = [1, 2, 3], DST = [2, 3, 4], DIST = [1.0, 2.0, 3.0]))
+    gneg = (g = SimpleWeightedDiGraph(4); add_edge!(g, 1, 2, 1.0); add_edge!(g, 3, 4, -2.0); g)
+    gnan = (g = SimpleWeightedDiGraph(4); add_edge!(g, 1, 2, 1.0); add_edge!(g, 3, 4, NaN); g)
+    sp(g, n) = shortestpaths(g, n)
+    wd = sparse([1, 2, 3], [2, 3, 4], [1.0, 2.0, 3.0], 4, 4)
+    wneg = sparse([1, 3], [2, 4], [1.0, -2.0], 4, 4)
+    P4 = [[0, 1, 2, 3], [2, 0, 2, 3], [2, 3, 0, 3], [2, 3, 4, 0]]
+    # prune_reindex-1
+    @test_throws ErrorException("prune_reindex: node IDs must be unique; got 2 twice.") prune_reindex(nodes_dup, links)
+    @test isequal((r = prune_reindex(nodes, links); (r[1].IDX, r[2].SRC, r[2].DST)), ([1, 2, 3, 4], [1, 2, 1], [2, 4, 3]))
+    # prune_reindex-2src
+    @test_throws ErrorException("prune_reindex: `src_col` names no column of `dfL`; got 4.") prune_reindex(nodes, links; src_col = 4)
+    @test isequal((r = prune_reindex(nodes, links; src_col = :SRC); (r[1].IDX, r[2].SRC, r[2].DST)), ([1, 2, 3, 4], [1, 2, 1], [2, 4, 3]))
+    # prune_reindex-2dst
+    @test_throws ErrorException("prune_reindex: `dst_col` names no column of `dfL`; got :NOPE.") prune_reindex(nodes, links; dst_col = :NOPE)
+    @test isequal((r = prune_reindex(nodes, links; dst_col = :DST); (r[1].IDX, r[2].SRC, r[2].DST)), ([1, 2, 3, 4], [1, 2, 1], [2, 4, 3]))
+    # prune_reindex-2node
+    @test_throws ErrorException("prune_reindex: `node_col` names no column of `dfN`; got 0.") prune_reindex(nodes, links; node_col = 0)
+    @test isequal((r = prune_reindex(nodes, links; node_col = 1); (r[1].IDX, r[2].SRC, r[2].DST)), ([1, 2, 3, 4], [1, 2, 1], [2, 4, 3]))
+    # addconnectors-3
+    @test_throws ArgumentError("addconnectors: `speed` must be finite; got Inf.") ac(nodes, links, [-78.5], [35.2]; speed = Inf)
+    @test isequal(ac(nodes, links, [-78.5], [35.2]; speed = 1.0e6), (6, 6, 312.728206))
+    # addconnectors-4low
+    @test_throws ArgumentError("addconnectors: `circuity` must be a finite number at least 1; got 0.9.") ac(nodes, links, [-78.5], [35.2]; circuity = 0.9)
+    @test isequal(ac(nodes, links, [-78.5], [35.2]; circuity = 1.0), (6, 6, 285.560159))
+    # addconnectors-4nan
+    @test_throws ArgumentError("addconnectors: `circuity` must be a finite number at least 1; got NaN.") ac(nodes, links, [-78.5], [35.2]; circuity = NaN)
+    @test isequal(ac(nodes, links, [-78.5], [35.2]; circuity = 1.5), (6, 6, 330.840238))
+    # addconnectors-4inf
+    @test_throws ArgumentError("addconnectors: `circuity` must be a finite number at least 1; got Inf.") ac(nodes, links, [-78.5], [35.2]; circuity = Inf)
+    @test isequal(ac(nodes, links, [-78.5], [35.2]; circuity = 100.0), (6, 6, 9251.015873))
+    # addconnectors-5
+    @test_throws ArgumentError("addconnectors: node IDs must be unique; got 2 twice.") ac(nodes_dup, links, [-78.5], [35.2])
+    @test isequal(ac(nodes, links, [-78.5], [35.2]), (6, 6, 312.728206))
+    # addconnectors-6
+    @test_throws ArgumentError("addconnectors: link 3 names node 99, which is not in `dfN`.") ac(nodes, links_far, [-78.5], [35.2])
+    @test isequal(ac(nodes, links, [-78.5], [35.2]), (6, 6, 312.728206))
+    # addconnectors-7
+    @test_throws ArgumentError("addconnectors: the network needs at least three nodes not on one line.") ac(nodes_line, links_line, [-78.5], [35.2])
+    @test isequal(ac(nodes_bent, links_line, [-77.8], [35.5]), (4, 5, 379.12714))
+    # addconnectors-7none
+    @test_throws ArgumentError("addconnectors: the network needs at least three nodes not on one line.") ac(nodes_line, links_line, [-78.5], [35.2])
+    @test isequal(ac(nodes_line, links_line, Float64[], Float64[]), (3, 2, 138.0))
+    # addconnectors-8x
+    @test_throws ArgumentError("addconnectors: `x_prime` and `y_prime` must be finite; got NaN at 1.") ac(nodes, links, [NaN], [35.2])
+    @test isequal(ac(nodes, links, [-78.5], [35.2]), (6, 6, 312.728206))
+    # addconnectors-8y
+    @test_throws ArgumentError("addconnectors: `x_prime` and `y_prime` must be finite; got Inf at 2.") ac(nodes, links, [-78.5, -78.4], [35.2, Inf])
+    @test isequal(ac(nodes, links, [-78.5, -78.4], [35.2, 35.3]), (7, 9, 432.164915))
+    # addconnectors-9new
+    @test_throws ArgumentError("addconnectors: latitude must be between -90 and 90; got 100.0.") ac(nodes, links, [-78.5], [100.0])
+    @test isequal(ac(nodes, links, [-78.5], [35.9]), (6, 6, 296.845399))
+    # addconnectors-9node
+    @test_throws ArgumentError("addconnectors: latitude must be between -90 and 90; got 100.0.") ac(nodes_pole, links, [-78.5], [35.2])
+    @test isequal(ac(nodes, links, [-78.5], [35.2]), (6, 6, 312.728206))
+    # thin-6
+    @test_throws ArgumentError("thin: DIR must be -1, 0 or 1; got 2 on link 2.") thn(nodes, DataFrame(SRC = [1, 2, 1], DST = [2, 4, 3], DIST = [69.0, 69.0, 57.0], DIR = [0, 2, 0]))
+    @test isequal(thn(nodes, DataFrame(SRC = [1, 2, 1], DST = [2, 4, 3], DIST = [69.0, 69.0, 57.0], DIR = [0, 1, -1])), (4, 3, 195.0))
+    # thin-6miss
+    @test_throws ArgumentError("thin: DIR must be -1, 0 or 1; got missing on link 2.") thn(nodes, DataFrame(SRC = [1, 2, 1], DST = [2, 4, 3], DIST = [69.0, 69.0, 57.0], DIR = Union{Missing,Int}[0, missing, 0]))
+    @test isequal(thn(nodes, DataFrame(SRC = [1, 2, 1], DST = [2, 4, 3], DIST = [69.0, 69.0, 57.0], DIR = Union{Missing,Int}[0, 1, 0])), (3, 2, 195.0))
+    # thin-7nan
+    @test_throws ArgumentError("thin: link weights must be finite and non-negative; got NaN on link 2.") thn(nodes, DataFrame(SRC = [1, 2, 1], DST = [2, 4, 3], DIST = [69.0, NaN, 57.0]))
+    @test isequal(thn(nodes, DataFrame(SRC = [1, 2, 1], DST = [2, 4, 3], DIST = [69.0, 0.0, 57.0])), (2, 1, 126.0))
+    # thin-7neg
+    @test_throws ArgumentError("thin: link weights must be finite and non-negative; got -1.0 on link 2.") thn(nodes, DataFrame(SRC = [1, 2, 1], DST = [2, 4, 3], DIST = [69.0, -1.0, 57.0]))
+    @test isequal(thn(nodes, DataFrame(SRC = [1, 2, 1], DST = [2, 4, 3], DIST = [69.0, 1.0e-9, 57.0])), (2, 1, 126.0))
+    # thin-7inf
+    @test_throws ArgumentError("thin: link weights must be finite and non-negative; got Inf on link 2.") thn(nodes, DataFrame(SRC = [1, 2, 1], DST = [2, 4, 3], DIST = [69.0, Inf, 57.0]))
+    @test isequal(thn(nodes, DataFrame(SRC = [1, 2, 1], DST = [2, 4, 3], DIST = [69.0, 1.0e300, 57.0])), (2, 1, 1.0e300))
+    # x2ln-1
+    @test_throws ArgumentError("x2ln: `x` must have an entry for each of the graph's 4 nodes; got 2.") x2ln(g4, [1.0, 2.0])
+    @test isequal(x2ln(g4, [1.0, 2.0, 3.0, 4.0]), [1.0, 2.0, NaN, 2.0, 1.0, NaN, 2.0, 3.0, NaN, 3.0, 2.0, NaN, 3.0, 4.0, NaN, 4.0, 3.0, NaN])
+    # x2ln-1more
+    @test_throws ArgumentError("x2ln: `x` must have an entry for each of the graph's 4 nodes; got 3.") x2ln(g4, [1.0, 2.0, 3.0])
+    @test isequal(x2ln(g4, [1.0, 2.0, 3.0, 4.0, 5.0]), [1.0, 2.0, NaN, 2.0, 1.0, NaN, 2.0, 3.0, NaN, 3.0, 2.0, NaN, 3.0, 4.0, NaN, 4.0, 3.0, NaN])
+    # x2ln-4i0
+    @test_throws ArgumentError("x2ln: index 0 in `i` is outside the 2 entries of `x`.") x2ln([0], [1], [1.0, 2.0])
+    @test isequal(x2ln([1], [2], [1.0, 2.0]), [1.0, 2.0, NaN])
+    # x2ln-4j
+    @test_throws ArgumentError("x2ln: index 3 in `j` is outside the 2 entries of `x`.") x2ln([1], [3], [1.0, 2.0])
+    @test isequal(x2ln([2], [2], [1.0, 2.0]), [2.0, 2.0, NaN])
+    # links2graph-7w
+    @test_throws ArgumentError("links2graph: `weight` names no column of `dfL`; got 7.") links2graph(links; weight = 7)
+    @test isequal((g = links2graph(links; weight = 3); (nv(g), ne(g), sum(weights(g)))), (4, 6, 390.0))
+    # links2graph-7wn
+    @test_throws ArgumentError("links2graph: `weight` names no column of `dfL`; got :NOPE.") links2graph(links; weight = :NOPE)
+    @test isequal((g = links2graph(links; weight = :DIST); (nv(g), ne(g), sum(weights(g)))), (4, 6, 390.0))
+    # links2graph-7s
+    @test_throws ArgumentError("links2graph: `src_col` names no column of `dfL`; got 9.") links2graph(links; src_col = 9)
+    @test isequal((g = links2graph(links; src_col = 1); (nv(g), ne(g), sum(weights(g)))), (4, 6, 390.0))
+    # links2graph-7d
+    @test_throws ArgumentError("links2graph: `dst_col` names no column of `dfL`; got :NOPE.") links2graph(links; dst_col = :NOPE)
+    @test isequal((g = links2graph(links; dst_col = 2); (nv(g), ne(g), sum(weights(g)))), (4, 6, 390.0))
+    # cropnetwork-3
+    @test_throws ErrorException("cropnetwork: coordinates must be finite; got Inf.") crp(nodes, links, [-90.0, Inf], [30.0, 40.0])
+    @test isequal(crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]), (4, 3, [1, 2, 3, 4], [1, 2, 1]))
+    # cropnetwork-4
+    @test_throws ErrorException("cropnetwork: latitude must be between -90 and 90; got 100.0.") crp(nodes, links, [-90.0, -70.0], [30.0, 100.0])
+    @test isequal(crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]), (4, 3, [1, 2, 3, 4], [1, 2, 1]))
+    # cropnetwork-5nan
+    @test_throws ErrorException("cropnetwork: `xexpand` must be a finite number greater than -0.5; got NaN.") crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]; xexpand = NaN)
+    @test isequal(crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]; xexpand = 0.0), (4, 3, [1, 2, 3, 4], [1, 2, 1]))
+    # cropnetwork-5inf
+    @test_throws ErrorException("cropnetwork: `yexpand` must be a finite number greater than -0.5; got Inf.") crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]; yexpand = Inf)
+    @test isequal(crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]; yexpand = 3.0), (4, 3, [1, 2, 3, 4], [1, 2, 1]))
+    # cropnetwork-5half
+    @test_throws ErrorException("cropnetwork: `xexpand` must be a finite number greater than -0.5; got -0.5.") crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]; xexpand = -0.5)
+    @test isequal(crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]; xexpand = -0.25), (4, 3, [1, 2, 3, 4], [1, 2, 1]))
+    # cropnetwork-5low
+    @test_throws ErrorException("cropnetwork: `yexpand` must be a finite number greater than -0.5; got -2.") crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]; yexpand = -2)
+    @test isequal(crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]; yexpand = -0.4999), (2, 1, [1, 2], [1]))
+    # cropnetwork-6
+    @test_throws ErrorException("cropnetwork: node IDs must be unique; got 2 twice.") crp(nodes_dup, links, [-90.0, -70.0], [30.0, 40.0])
+    @test isequal(crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]), (4, 3, [1, 2, 3, 4], [1, 2, 1]))
+    # cropnetwork-7
+    @test_throws ErrorException("cropnetwork: `x_col` names no column of `nodes`; got 9.") crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]; x_col = 9)
+    @test isequal(crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]; x_col = 2), (4, 3, [1, 2, 3, 4], [1, 2, 1]))
+    # cropnetwork-7src
+    @test_throws ErrorException("cropnetwork: `src_col` names no column of `links`; got :NOPE.") crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]; src_col = :NOPE)
+    @test isequal(crp(nodes, links, [-90.0, -70.0], [30.0, 40.0]; src_col = 1), (4, 3, [1, 2, 3, 4], [1, 2, 1]))
+    # shortestpaths-2
+    @test_throws ArgumentError("shortestpaths: `n` must be a non-negative count; got -1.") sp(g4, -1)
+    @test isequal(sp(g4, 0), (Matrix{Float64}(undef, 0, 0), Vector{Int64}[]))
+    # shortestpaths-3
+    @test_throws ArgumentError("shortestpaths: arc weights must be non-negative; got -2.0 on the arc 3 to 4.") sp(gneg, 4)
+    @test isequal(sp(g4, 4), ([0.0 1.0 3.0 6.0; 1.0 0.0 2.0 5.0; 3.0 2.0 0.0 3.0; 6.0 5.0 3.0 0.0], [[0, 1, 2, 3], [2, 0, 2, 3], [2, 3, 0, 3], [2, 3, 4, 0]]))
+    # shortestpaths-3nan
+    @test_throws ArgumentError("shortestpaths: arc weights must be non-negative; got NaN on the arc 3 to 4.") sp(gnan, 4)
+    @test isequal(sp(g4, 4), ([0.0 1.0 3.0 6.0; 1.0 0.0 2.0 5.0; 3.0 2.0 0.0 3.0; 6.0 5.0 3.0 0.0], [[0, 1, 2, 3], [2, 0, 2, 3], [2, 3, 0, 3], [2, 3, 4, 0]]))
+    # shortestpaths-6
+    @test_throws ArgumentError("n = 5 is more than the 4 nodes of the graph") shortestpaths(g4, wd, 5)
+    @test isequal(shortestpaths(g4, wd, 4), ([0.0 1.0 3.0 6.0; 0.0 0.0 2.0 5.0; 0.0 0.0 0.0 3.0; 0.0 0.0 0.0 0.0], [[0, 1, 2, 3], [2, 0, 2, 3], [2, 3, 0, 3], [2, 3, 4, 0]]))
+    # shortestpaths-6neg
+    @test_throws ArgumentError("shortestpaths: `n` must be a non-negative count; got -1.") shortestpaths(g4, wd, -1)
+    @test isequal(shortestpaths(g4, wd, 0), (Matrix{Float64}(undef, 0, 0), Vector{Int64}[]))
+    # shortestpaths-7
+    @test_throws ArgumentError("shortestpaths: arc weights must be non-negative; got -2.0 on the arc 3 to 4.") shortestpaths(g4, wneg, 4)
+    @test !isempty(repr(shortestpaths(g4, wd, 4)))     # v0.3.2 raised on this input
+    # shortestpaths-7adj
+    @test_throws ArgumentError("shortestpaths: arc weights must be non-negative; got -2.0 on the arc 4 to 3.") shortestpaths(g4, wneg', 4)
+    @test !isempty(repr(shortestpaths(g4, wd', 4)))     # v0.3.2 raised on this input
+    # shortestpaths-7dense
+    @test_throws ArgumentError("shortestpaths: arc weights must be non-negative; got -2.0 on the arc 3 to 4.") shortestpaths(g4, Matrix(wneg), 4)
+    @test !isempty(repr(shortestpaths(g4, Matrix(wd), 4)))     # v0.3.2 raised on this input
+    # tracepath-2
+    @test_throws ArgumentError("tracepath: `dest` must be a node of `parents` (1 to 4); got 5.") tracepath([0, 1, 2, 3], 1, 5)
+    @test isequal(tracepath([0, 1, 2, 3], 1, 4), [1, 2, 3, 4])
+    # tracepath-2zero
+    @test_throws ArgumentError("tracepath: `dest` must be a node of `parents` (1 to 4); got 0.") tracepath([0, 1, 2, 3], 1, 0)
+    @test isequal(tracepath([0, 1, 2, 3], 1, 1), [1])
+    # tracepath-3
+    @test_throws ArgumentError("tracepath: `origin` must be a node of `parents` (1 to 4); got 0.") tracepath([0, 1, 2, 3], 0, 4)
+    @test isequal(tracepath([0, 1, 2, 3], 1, 4), [1, 2, 3, 4])
+    # tracepath-3big
+    @test_throws ArgumentError("tracepath: `origin` must be a node of `parents` (1 to 4); got 5.") tracepath([0, 1, 2, 3], 5, 4)
+    @test isequal(tracepath([0, 1, 2, 3], 2, 4), [2, 3, 4])
+    # tracepath-1same
+    @test_throws ArgumentError("tracepath: `dest` must be a node of `parents` (1 to 4); got 7.") tracepath([0, 1, 2, 3], 7, 7)
+    @test isequal(tracepath([0, 1, 2, 3], 4, 4), [4])
+    # tracepath-6seq
+    @test_throws ArgumentError("tracepath: `dest` must be a node of `parents` (1 to 4); got 5.") tracepath(P4, [1, 5, 2])
+    @test isequal(tracepath(P4, [1, 4, 2]), [1, 2, 3, 4, 3, 2])
+    # tracepath-6seqP
+    @test_throws ArgumentError("tracepath: location 5 is outside the 4 parent vectors of `P`.") tracepath(P4, [5, 2])
+    @test isequal(tracepath(P4, [4, 2]), [4, 3, 2])
+    # tracepath-6seq0
+    @test_throws ArgumentError("tracepath: location 0 is outside the 4 parent vectors of `P`.") tracepath(P4, [0, 2])
+    @test isequal(tracepath(P4, [1, 2]), [1, 2])
+    # tracepath-6j
+    @test_throws ArgumentError("tracepath: `dest` must be a node of `parents` (1 to 4); got 5.") tracepath(P4, 1, 5)
+    @test isequal(tracepath(P4, 1, 4), [1, 2, 3, 4])
+    # pathroads-3
+    @test_throws ArgumentError("pathroads: link weights must not be NaN; got NaN on link 2.") pathroads([1, 2, 3], DataFrame(SRC = [1, 2], DST = [2, 3], DIST = [0.5, NaN], NAME = ["A", "B"]))
+    @test isequal((r = pathroads([1, 2, 3], DataFrame(SRC = [1, 2], DST = [2, 3], DIST = [0.5, 0.0], NAME = ["A", "B"]); miles = true); (r.Seg, r.Street, r.Steps, r.Miles)), ([1, 2], ["A", "B"], ["1-1", "2-2"], [0.5, 0.0]))
+    # pathroads-3par
+    @test_throws ArgumentError("pathroads: link weights must not be NaN; got NaN on link 2.") pathroads([1, 2], DataFrame(SRC = [1, 1], DST = [2, 2], DIST = [0.5, NaN], NAME = ["A", "B"]))
+    @test isequal((r = pathroads([1, 2], DataFrame(SRC = [1, 1], DST = [2, 2], DIST = [0.5, 0.7], NAME = ["A", "B"]); miles = true); (r.Seg, r.Street, r.Steps, r.Miles)), ([1], ["A"], ["1-1"], [0.5]))
+    # pathroads-4name
+    @test_throws ArgumentError("pathroads: `name` names no column of `L`; got :SIGN.") pathroads([1, 2], DataFrame(SRC = [1], DST = [2], DIST = [0.5], NAME = ["A"]); name = :SIGN)
+    @test isequal((r = pathroads([1, 2], DataFrame(SRC = [1], DST = [2], DIST = [0.5], NAME = ["A"]); name = :NAME, miles = true); (r.Seg, r.Street, r.Steps, r.Miles)), ([1], ["A"], ["1-1"], [0.5]))
+    # pathroads-4fb
+    @test_throws ArgumentError("pathroads: `fallback` names no column of `L`; got :SIGN.") pathroads([1, 2], DataFrame(SRC = [1], DST = [2], DIST = [0.5], NAME = ["A"]); fallback = :SIGN)
+    @test isequal((r = pathroads([1, 2], DataFrame(SRC = [1], DST = [2], DIST = [0.5], NAME = ["A"]); fallback = :NAME, miles = true); (r.Seg, r.Street, r.Steps, r.Miles)), ([1], ["A"], ["1-1"], [0.5]))
+    # pathroads-4w
+    @test_throws ArgumentError("pathroads: `weight` names no column of `L`; got 9.") pathroads([1, 2], DataFrame(SRC = [1], DST = [2], DIST = [0.5], NAME = ["A"]); weight = 9)
+    @test isequal((r = pathroads([1, 2], DataFrame(SRC = [1], DST = [2], DIST = [0.5], NAME = ["A"]); weight = 3, miles = true); (r.Seg, r.Street, r.Steps, r.Miles)), ([1], ["A"], ["1-1"], [0.5]))
+end
+
+# R-tracepath-4: a walk over parents that form a cycle missing `origin` (Graphs' BFS parents, the source its own parent,
+# traced from another origin) used to run forever. The parents here count their reads and stop the test if the walk does
+# not, so a regression fails where it would otherwise hang.
+struct _C5aCountedParents <: AbstractVector{Int}
+    v::Vector{Int}
+    reads::Base.RefValue{Int}
+end
+Base.size(c::_C5aCountedParents) = size(c.v)
+function Base.getindex(c::_C5aCountedParents, i::Int)
+    c.reads[] += 1
+    c.reads[] > 10_000 && error("the walk over the parents did not stop")
+    return c.v[i]
+end
+
+@testset "C5a R-tracepath-4: the walk stops on parents that cycle" begin
+    bfs = [1, 1, 2, 3]                     # node 1 its own parent; node 2 leads to 1, never to 3
+    c = _C5aCountedParents(bfs, Ref(0))
+    @test_throws ArgumentError("tracepath: `parents` does not lead from node 2 back to node 3.") Logjam._tracepath(c, 3, 2)
+    @test c.reads[] <= length(bfs) + 2     # at most one read for each step of the bound
+    # the public method refuses the same input the same way, once the walk is known to stop
+    @test_throws ArgumentError("tracepath: `parents` does not lead from node 2 back to node 3.") tracepath(bfs, 3, 2)
+    # an input that terminates is unchanged: BFS parents traced from their own root, and Dijkstra parents
+    @test tracepath(bfs, 1, 4) == [1, 2, 3, 4]
+    @test tracepath([0, 1, 2, 3], 1, 4) == [1, 2, 3, 4]
+    @test tracepath([0, 1, 2, 3], 3, 3) == [3]
 end
