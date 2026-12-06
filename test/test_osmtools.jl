@@ -555,7 +555,17 @@ end
     Nosmj_dup = DataFrame(IDX = [1, 2, 2, 4, 5], LON = Nosmj.LON, LAT = Nosmj.LAT, SOURCE = "OSM")
     Nj_str = DataFrame(IDX = 1:5, LON = ["-79.4", "-79.0", "-78.6", "-78.2", "-77.8"], LAT = 35.8, SOURCE = "FAF5")
     jr(N, L, No, Lo) = (r = joinroads(N, L, No, Lo, bbj); (nrow(r[1]), [count(==(s), r[2].SOURCE) for s in ("FAF5", "OSM", "CONNECTOR")]))
-    refused_osm(f) = try; f(); false; catch e; e isa ArgumentError; end
+    # osm_roads' value at a boundary: a tiny pair saved for the box first, as its docstring example does, so no download
+    function osmb(bb)
+        dir = mktempdir()
+        np, lp = Logjam._osm_cache_path(bb, dir)
+        CSV.write(np, DataFrame(IDX = [1, 2], LON = [-78.65, -78.64], LAT = [35.75, 35.76], SOURCE = "OSM"))
+        CSV.write(lp, DataFrame(SRC = [1], DST = [2], DIST = [0.1], SPEED = [25], FCLASS = [7], DIR = [1],
+                                NAME = ["Main St"], SOURCE = ["OSM"]))
+        dfN, dfL = osm_roads(bb; cache_dir = dir, crop = true)
+        return (nrow(dfN), nrow(dfL), dfN.LON, dfN.LAT, dfL.DIST)
+    end
+    osmv = (2, 1, [-78.65, -78.64], [35.75, 35.76], [0.1])
     # sb-nan
     @test_throws ErrorException("_osm_snap_bbox: the box must be four finite numbers; got (NaN, -78.6, 35.7, 35.8).") Logjam._osm_snap_bbox((NaN, -78.6, 35.7, 35.8))
     @test isequal(Logjam._osm_snap_bbox((-78.7, -78.6, 35.7, 35.8)), (-78.7, -78.60000000000001, 35.7, 35.800000000000004))
@@ -576,16 +586,16 @@ end
     @test isequal(basename.(Logjam._osm_cache_path((-78.7, -78.6, 35.7, 35.8), "d"; highways = ["motorway", "trunk"])), ("osm_w-78.7_e-78.6_s35.7_n35.8_hw-motorway+trunk_nodes.csv", "osm_w-78.7_e-78.6_s35.7_n35.8_hw-motorway+trunk_links.csv"))
     # osm-inf
     @test_throws ArgumentError("osm_roads: the box must be finite and within longitude -180 to 180 and latitude -90 to 90; got Inf.") osm_roads((-78.7, Inf, 35.7, 35.8); cache_dir = mktempdir())
-    @test isequal(Logjam._osm_snap_bbox((-78.7, 180.0, 35.7, 35.8)), (-78.7, 180.0, 35.7, 35.800000000000004))
+    @test isequal(osmb((-78.7, 180.0, 35.7, 35.8)), osmv)
     # osm-infy
     @test_throws ArgumentError("osm_roads: the box must be finite and within longitude -180 to 180 and latitude -90 to 90; got Inf.") osm_roads(((-78.7, -78.6), (35.7, Inf)); cache_dir = mktempdir())
-    @test isequal(Logjam._osm_snap_bbox((-78.7, -78.6, 35.7, 90.0)), (-78.7, -78.60000000000001, 35.7, 90.0))
+    @test isequal(osmb(((-78.7, -78.6), (35.7, 90.0))), osmv)
     # osm-lon181
     @test_throws ArgumentError("osm_roads: the box must be finite and within longitude -180 to 180 and latitude -90 to 90; got 181.0.") osm_roads(((-78.7, 181.0), (35.7, 36.0)); cache_dir = mktempdir())
-    @test isequal(Logjam._osm_snap_bbox((-78.7, 180.0, 35.7, 36.0)), (-78.7, 180.0, 35.7, 36.0))
+    @test isequal(osmb(((-78.7, 180.0), (35.7, 36.0))), osmv)
     # osm-lat-91
     @test_throws ArgumentError("osm_roads: the box must be finite and within longitude -180 to 180 and latitude -90 to 90; got -91.0.") osm_roads(((-78.7, -78.6), (-91.0, 36.0)); cache_dir = mktempdir())
-    @test isequal(Logjam._osm_snap_bbox((-78.7, -78.6, -90.0, 36.0)), (-78.7, -78.60000000000001, -90.0, 36.0))
+    @test isequal(osmb(((-78.7, -78.6), (-90.0, 36.0))), osmv)
     # jr-dupN
     @test_throws ArgumentError("joinroads: node IDs of `N` must be unique; got 2 twice.") jr(Nj_dup, Lj, Nosmj, Losmj)
     @test isequal(jr(Nj, Lj, Nosmj, Losmj), (9, [2, 8, 2]))

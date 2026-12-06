@@ -4,7 +4,7 @@
 # the kinds that are barred everywhere are also searched inside `# Extended help`. Matlog lineage, `.m` names and
 # version history may stand in the extended view.
 #
-# Reports: LOGJAM_DOCSTRING_REPORT names a file to receive every finding, pending ones included, as TSV (name,
+# Reports: LOGJAM_DOCSTRING_REPORT names a file to receive every finding as TSV (name,
 # signature, source file, section, kind, matched text). With it unset nothing is written and only failures are printed.
 
 using Test
@@ -51,8 +51,8 @@ const _DOC_ALLOW = Dict{String,String}(
 )
 
 # Argument names, example variables and output labels that match the tracking-ID shape, allowed only in their own
-# function's docstring: the tracking IDs
-# include the same shape (v0.3.1's X2 and X3), so a name-wide entry would let such an ID through anywhere.
+# function's docstring: the tracking IDs include the same shape (v0.3.1's X2 and X3), so a name-wide entry would let
+# such an ID through anywhere.
 # name => (token => reason). Added from component 3 on.
 const _DOC_ALLOW_ARG = Dict{String,Dict{String,String}}(
     "ala" => Dict("X0" => "ala's starting-locations argument; added at component 3"),
@@ -60,15 +60,15 @@ const _DOC_ALLOW_ARG = Dict{String,Dict{String,String}}(
                     "X2" => "dists' second point-set argument; added at component 5a"),
     "pairwisesavings" => Dict("TC1" => "the keyword for each shipment's independent cost; added at component 4"),
     "savings" => Dict("TC1" => "the keyword for each shipment's independent cost; added at component 4"),
-    "aligntext" => Dict("L2" => "aligntext's example label, a point's name in the example output; added at component 5b"),
-    "ldlabel" => Dict("L1" => "ldlabel's output label for a leg, as in its examples; added at component 5b",
-                      "L2" => "ldlabel's output label for a leg, as in its examples; added at component 5b",
-                      "L3" => "ldlabel's output label for a leg, as in its examples; added at component 5b",
-                      "U1" => "ldlabel's output label for a leg, as in its examples; added at component 5b",
-                      "U2" => "ldlabel's output label for a leg, as in its examples; added at component 5b",
-                      "U3" => "ldlabel's output label for a leg, as in its examples; added at component 5b"),
-    "plotroute!" => Dict("L1" => "plotroute!'s example label for a leg; added at component 5b"),
-    "plotshmt!" => Dict("X5" => "plotshmt!'s example variable, the route's name in its example; added at component 5b"),
+    "aligntext" => Dict("L2" => "aligntext's example label, a city's name over the shipment loaded there (ldlabel's form); added at component 5b"),
+    "ldlabel" => Dict("L1" => "ldlabel's output, the shipments loaded (L) and unloaded (U) at a location, as in its examples; added at component 5b",
+                      "L2" => "ldlabel's output, the shipments loaded (L) and unloaded (U) at a location, as in its examples; added at component 5b",
+                      "L3" => "ldlabel's output, the shipments loaded (L) and unloaded (U) at a location, as in its examples; added at component 5b",
+                      "U1" => "ldlabel's output, the shipments loaded (L) and unloaded (U) at a location, as in its examples; added at component 5b",
+                      "U2" => "ldlabel's output, the shipments loaded (L) and unloaded (U) at a location, as in its examples; added at component 5b",
+                      "U3" => "ldlabel's output, the shipments loaded (L) and unloaded (U) at a location, as in its examples; added at component 5b"),
+    "plotroute!" => Dict("L1" => "plotroute!'s example stop label, the shipments loaded and unloaded there (ldlabel's form); added at component 5b"),
+    "plotshmt!" => Dict("X5" => "plotshmt!'s example variable, the matrix of the seven locations in its example; added at component 5b"),
 )
 
 _docstrip(s) = strip(s, ['(', ')', '`', ',', ';', ' '])
@@ -91,7 +91,7 @@ function docfindings(text::AbstractString, name::AbstractString = "")
     return out
 end
 
-# A signature as printed in findings and in PENDING: the compiler's numbered type variables (var"#s69") are written T,
+# A signature as printed in findings: the compiler's numbered type variables (var"#s69") are written T,
 # and module prefixes are dropped, since whether Julia prints `DataFrames.AbstractDataFrame` or `AbstractDataFrame`
 # depends on what the running session has loaded.
 _docsig(sig) = replace(string(sig), r"var\"#s\d+\"" => "T", r"\b[A-Z][A-Za-z0-9_]*\.(?=[A-Z])" => "")
@@ -117,7 +117,6 @@ function logjam_docstrings()
     sort!(rows, by = r -> (r.file, r.name, r.sig))
     return rows
 end
-
 
 @testset "docstrings: the controls" begin
     # one per barred kind, before `# Extended help`

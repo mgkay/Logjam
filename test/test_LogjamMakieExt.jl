@@ -1038,7 +1038,7 @@ end
     rtp = [1, 2, 1, 3, 2, 3]
     pxy(h) = [(Float64(q[1]), Float64(q[2])) for q in h.lines[1][]]
     pxyr(h) = [(Float64(q[1]), Float64(q[2])) for q in h.lines[1][1][]]
-    psum(h) = (length(h.routes), pxy(h))
+    prte(h) = (length(h.routes.lines), [(Float64(q[1]), Float64(q[2])) for q in h.routes.lines[1][1][]])   # routes drawn, the first's line
     axp() = Axis(Figure()[1, 1])
     # pr-xy
     @test_throws ArgumentError("plotroute!: location 3 is outside the 2 rows of `XY`.") plotroute!(axp(), rtp, shp, XYp[1:2, :])
@@ -1060,11 +1060,11 @@ end
     @test isequal(pxy(plotroute!(axp(), rtp, shp, XYp)), [(0.0, 0.0), (1.0, 0.0), (1.0, 0.0), (0.5, 1.0), (0.5, 1.0), (0.0, 0.0)])
     # ps-tr
     @test_throws ArgumentError("plotshmt!: location 9 is outside the 3 rows of `XY`.") plotshmt!(axp(), shp, XYp, [[1, 1]]; tr = (b = [1], e = [9]))
-    @test isequal(psum(plotshmt!(axp(), shp, XYp, [[1, 1]]; tr = (b = [1], e = [3]))), (2, Tuple{Float64, Float64}[]))
+    @test isequal(prte(plotshmt!(axp(), shp, XYp, [[1, 1]]; tr = (b = [1], e = [3]))), (1, [(0.0, 0.0), (0.0, 0.0), (1.0, 0.0), (0.5, 1.0)]))
     # ps-row
     @test_throws ArgumentError("plotshmt!: shipment 7 of `rte` is not a row of `sh` (1:3).") plotshmt!(axp(), shp, XYp, [[7, 7]])
-    @test isequal(psum(plotshmt!(axp(), shp, XYp, [[3, 3]])), (2, [(0.5, 1.0), (0.0, 0.0), (NaN, NaN)]))
+    @test isequal(pxy(plotshmt!(axp(), shp, XYp, [[3, 3]])), [(0.5, 1.0), (0.0, 0.0), (NaN, NaN)])
     # ps-route
     @test_throws ArgumentError("plotshmt!: shipment 9 of `rte` is not a row of `sh` (1:3).") plotshmt!(axp(), shp, XYp, [[1, 2, 1, 9, 2, 9]])
-    @test isequal(psum(plotshmt!(axp(), shp, XYp, [rtp])), (2, Tuple{Float64, Float64}[]))
+    @test isequal(prte(plotshmt!(axp(), shp, XYp, [rtp])), (1, [(0.0, 0.0), (1.0, 0.0), (1.0, 0.0), (0.5, 1.0), (0.5, 1.0), (0.0, 0.0)]))
 end
