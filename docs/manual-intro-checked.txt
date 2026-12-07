@@ -1,0 +1,13 @@
+# The record of the last time the list at the top of docs/src/index.md was read against the manual's sections:
+# each section, then the names its @docs blocks documented at that reading. test/test_manual_intro.jl fails when
+# the sections no longer match these lines, and prints the lines that replace them. Replace them only after the
+# list has been read again and brought up to date.
+Location Functions: ufladd ufldrop uflxchg ufl pmedian ala wcentroid randX binpack
+Transportation Functions: rate_ltl charge_tl charge_ltl mincharge_tl mincharge_ltl maxpayld qmax_ltl totlogcost aggshmt minTLC shtr
+Distance Functions: dgc dgca d1 d2 dists
+Road Network Functions: prune_reindex thin addconnectors links2graph x2ln cropnetwork shortestpaths tracepath pathroads osm_roads _osm_cache_path _osm_snap_bbox joinroads
+Routing Functions: segcost rteTC isorigin rte2loc rte2ldmx scanTW rtesegsum rte2idx sh2rte mincostinsert pairwisesavings savings twoopt TSP subtours
+Inventory Functions: poissoncdf pi0 qbar poissarr
+Data Functions: usstate usplace uscounty uscentract uscenblkgrp uszcta5 uszcta3 uscbsa uscsa st2fips fips2st loc2lonlat lonlat2loc lonlat faf5nodes faf5links usrdlink usrdnode usrdnodemap
+Map Functions: WORLD_LIMITS US_LIMITS CUS_LIMITS makemap mapbbox aligntext alloclines usstates plotroads! plotroute! plotshmt! ldlabel
+Display and Formatting: prt dcf snapvals thousands
