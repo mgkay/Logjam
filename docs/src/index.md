@@ -5,16 +5,18 @@ CurrentModule = Logjam
 # Logjam
 
 Logjam is a Julia package for logistics engineering, providing tools for:
-- **Facility Location**: Discrete optimization algorithms for facility location problems, including Uncapacitated Facility Location (UFL) and *p*-Median construction and improvement heuristics.
-- **Transportation Costing**: Formulas for estimating LTL & TL freight rates, calculating minimum charges, and evaluating total logistics costs (TLC).
-- **Network Analysis**: Routing and topology tools for the FAF5 highway network and OpenStreetMap road networks, including shortest paths and automatic facility connectors.
-- **Vehicle Routing**: Algorithms for multi-stop route optimization, featuring savings-based construction and local search improvement methods.
-- **Spatial Data**: A gazetteer of U.S. administrative boundaries and points, including Cities, Counties, ZIP codes (3- and 5-digit), Census tracts, and CBSA/CSA definitions.
-- **Geocoding**: Forward geocoding (`loc2lonlat`) from place names, postal codes, or street addresses to coordinates, and reverse geocoding (`lonlat2loc`) from coordinates to nearest named places. Street-address geocoding uses the Nominatim API via an optional extension.
-- **Distance Metrics**: Unified distance calculation utilities supporting Rectilinear (*L*₁), Euclidean (*L*₂), and Great Circle (Haversine) metrics.
-- **Mapping**: Geographic visualization with GeoMakie, including FCLASS-based road network rendering with OSM Carto-inspired styling, route overlays, and facility location plots.
+- **[Facility Location](@ref Location-Functions)**: Discrete optimization algorithms for facility location problems, including Uncapacitated Facility Location (UFL) and *p*-Median construction and improvement heuristics; continuous location by alternating location-allocation and the weighted centroid; and a bin packing model.
+- **[Transportation Costing](@ref Transportation-Functions)**: Formulas for estimating LTL & TL freight rates, calculating minimum charges and maximum payloads, and evaluating and minimizing total logistics costs (TLC).
+- **[Distance Metrics](@ref Distance-Functions)**: Unified distance calculation utilities supporting Rectilinear (*L*₁), Euclidean (*L*₂), and Great Circle (Haversine) metrics, and the adjustment of a distance to a demand point that stands for a region.
+- **[Network Analysis](@ref Road-Network-Functions)**: Tools for road networks from FAF5, Logjam's U.S. road network, and OpenStreetMap: building and thinning graphs, shortest paths and the roads a path follows, connectors from facilities to the network, and joining an OpenStreetMap network to the U.S. road network.
+- **[Vehicle Routing](@ref Routing-Functions)**: Algorithms for multi-stop route optimization, featuring route costing with time windows, savings-based and insertion construction, local search improvement methods, and the traveling salesman problem as a MILP.
+- **[Inventory](@ref Inventory-Functions)**: Poisson measures for base-stock and reorder-point systems (the fraction of demand out of stock and the average inventory on hand), and Poisson arrivals at a rate that can change from period to period.
+- **[Spatial Data](@ref Data-Functions)**: A gazetteer of U.S. administrative boundaries and points, including States, Cities and other Census places, Counties, ZIP codes (3- and 5-digit), Census tracts and block groups, and CBSA/CSA definitions, with the FAF5 highway network and Logjam's U.S. road network derived from it.
+- **[Geocoding](@ref Geocoding)**: Forward geocoding (`loc2lonlat`) from place names, postal codes, or street addresses to coordinates, and reverse geocoding (`lonlat2loc`) from coordinates to nearest named places. Street-address geocoding uses the Nominatim API via an optional extension.
+- **[Mapping](@ref Map-Functions)**: Geographic visualization with GeoMakie, including FCLASS-based road network rendering with OSM Carto-inspired styling, route overlays, and facility location plots; map boxes for places, counties and states; labels placed clear of everything drawn; and routes and shipments drawn on a map or as numbered-node schematics.
+- **[Display](@ref Display-and-Formatting)**: Formatted printing of matrices, vectors and tables, numbers with thousands separators, and the values of a solved model with the solver's small numerical artifacts snapped away.
 
-The sections below follow the order of the course: location, transportation, distances, road networks, routing, inventory, data and geocoding, maps, and display. Each opens with what its functions are for, and where an example can run offline when the manual is built, it is run and its output shown.
+The sections below follow the order of the course, as the list does: location, transportation, distances, road networks, routing, inventory, data and geocoding, maps, and display. Each opens with what its functions are for, and where an example can run offline when the manual is built, it is run and its output shown.
 
 ## Extensions
 

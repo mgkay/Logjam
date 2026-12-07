@@ -56,3 +56,4 @@ if haskey(ENV, "LOGJAM_NETWORK_TESTS")
 end
 
 _runfile("test_docstrings.jl")     # v0.3.3: no development notes in any docstring (runs last, with every extension loaded)
+_runfile("test_manual_intro.jl")   # the manual's introduction held to its sections: every public name in the manual, every section in the list, the list reread when a section's functions change

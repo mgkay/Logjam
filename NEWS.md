@@ -1,5 +1,20 @@
 # Logjam Release Notes
 
+## Unreleased
+
+### Documentation
+
+- **The manual's introduction covers every section again.** The list at the top of the manual had no entry for the
+  inventory functions added in v0.3.1 or for the display functions, and had not been brought up to date for that
+  release's U.S. road network and traveling salesman model or for the functions added since. It now has one entry per
+  section, in the sections' order, each linking to its section, and each entry names what its section's functions do.
+- **A test holds the list to the sections** (`test/test_manual_intro.jl`, run with the suite on every pull request):
+  every exported or public name has an `@docs` entry in the manual (the docs build checks the same, but only on a
+  release tag); every section that documents functions has an entry in the list that links to it; and the names each
+  section documents are those recorded in `docs/manual-intro-checked.txt` at the last reading of the list. A
+  function added to, moved between or removed from the sections fails the test until the list has been read again
+  and the record replaced by the lines the failure prints.
+
 ## v0.3.3
 
 A checking release, on two change requests. **CR 65:** each docstring says what its function and arguments are and
