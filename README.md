@@ -30,7 +30,7 @@ Pkg.add(url="https://github.com/mgkay/Logjam", rev="v0.3.3")
 To run all examples in the README and the example notebook, install the additional packages:
 
 ```julia
-Pkg.add(["CairoMakie", "GeoMakie", "HTTP", "JSON3", "LightOSM"])
+Pkg.add(["CairoMakie", "DataFrames", "GeoMakie", "HTTP", "JSON3", "LightOSM"])
 ```
 
 ## Dependencies
